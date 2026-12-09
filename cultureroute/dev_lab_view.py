@@ -225,7 +225,7 @@ def execute_safe_plan(plan: Dict[str, Any], df: pd.DataFrame, file_name: str) ->
         code_lines.append(f"mi = df_work.groupby({idx_cols!r}).mean()\nresult = mi.reset_index().head({limit})")
     elif op == "regex":
         r_col = plan.get("regex_col") or next((c for c in ["name", "poi_category", "tags", group_col] if c in work.columns), work.columns[0])
-        pat = str(plan.get("regex_pattern") or r"(heritage|fort|temple|palace|museum)")
+        pat = str(plan.get("regex_pattern") or r"(?:heritage|fort|temple|palace|museum)")
         matched_mask = work[r_col].astype(str).str.contains(pat, case=False, regex=True, na=False)
         tokens = work[r_col].astype(str).str.findall(pat, flags=re.IGNORECASE)
         res_view = work.loc[matched_mask, [c for c in [r_col, group_col, metric_col] if c in work.columns]].copy()
@@ -279,20 +279,36 @@ def execute_safe_plan(plan: Dict[str, Any], df: pd.DataFrame, file_name: str) ->
 
 
 def parse_safe_editor_input(raw_text: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    """Parse strictly safe JSON plan without ever running exec/eval; block dangerous patterns."""
+    """Parse strictly safe JSON plan or simple Pandas-style shortcuts without ever running exec/eval."""
     cleaned = str(raw_text or "").strip()
     if FORBIDDEN_PATTERNS.search(cleaned):
         return None, (
             "Blocked unsafe expression: filesystem I/O, imports, subprocesses, sockets, `exec`, and `eval` "
-            "are disabled in the safe workbench. Edit the allowlisted JSON operation plan or use Read-Only SQL."
+            "are disabled in the safe workbench. Use the JSON operation plan, simple `df.*` shortcuts, or Read-Only SQL."
         )
+    # Safe 1-line Pandas shortcut parser (no exec/eval)
+    m_head = re.fullmatch(r"df\.head\(\s*(\d*)\s*\)", cleaned)
+    if m_head:
+        lim = int(m_head.group(1) or 25)
+        return {"operation": "preview", "chart_type": "none", "limit": max(1, min(lim, 200))}, None
+    if re.fullmatch(r"df\.describe\(\s*\)", cleaned):
+        return {"operation": "describe", "chart_type": "none", "limit": 25}, None
+    if re.fullmatch(r"df\.(?:isna|isnull)\(\)\.sum\(\s*\)", cleaned):
+        return {"operation": "missing", "chart_type": "none", "limit": 25}, None
+    m_gb = re.fullmatch(
+        r"df\.groupby\(\s*['\"]([A-Za-z0-9_]+)['\"]\s*\)\[\s*['\"]([A-Za-z0-9_]+)['\"]\s*\]\.(?:mean|median|count)\(\s*\)",
+        cleaned,
+    )
+    if m_gb:
+        return {"operation": "groupby", "group_col": m_gb.group(1), "metric_col": m_gb.group(2), "chart_type": "bar", "limit": 25}, None
+
     try:
         parsed = json.loads(cleaned)
         if not isinstance(parsed, dict):
-            return None, "Editor expects a JSON operation dictionary (e.g. `{\"operation\": \"groupby\", ...}`)."
+            return None, "Editor expects a JSON operation dictionary (e.g. `{\"operation\": \"groupby\", ...}`) or a safe shortcut like `df.head(10)`, `df.describe()`, `df.isna().sum()`."
         return parsed, None
     except json.JSONDecodeError as exc:
-        return None, f"Invalid JSON syntax in operation plan: {exc}"
+        return None, f"Invalid JSON or shortcut syntax: {exc}. Try `df.head(10)`, `df.describe()`, `df.isna().sum()`, or a JSON plan."
 
 
 def _deterministic_rule_planner(question: str, df: pd.DataFrame, out_pref: str) -> Tuple[Dict[str, Any], str]:

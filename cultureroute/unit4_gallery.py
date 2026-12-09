@@ -188,7 +188,7 @@ def render_unit4_visualization_gallery() -> None:
             labels={"poi_category": "Category", "entry_cost_num": "Entry Cost (INR)"},
         )
         fig.update_layout(height=360, showlegend=False)
-        summary_df = df_v.groupby("poi_category", as_index=False)["entry_cost_num"].agg(["count", "median", "mean", "max"]).reset_index()
+        summary_df = df_v.groupby("poi_category")["entry_cost_num"].agg(["count", "median", "mean", "max"]).round(2).reset_index()
         aesthetics_spec = f"x=Category (Nominal), y=Entry Cost (INR, {'Log10' if log_scale else 'Linear'}), color=Category (Accessible Palette), coords=Cartesian."
         how_text = f"Tukey boxplot (IQR whiskers) + kernel violin per category across `{len(df_v)}` known-fee attractions."
 
@@ -229,7 +229,7 @@ def render_unit4_visualization_gallery() -> None:
             labels={"distance_km": "Distance (km)", "minutes": "Duration (min)", "mode": "Mode"},
         )
         fig.update_layout(height=340)
-        summary_df = plot_l.groupby("mode", as_index=False)[["distance_km", "minutes"]].agg(["count", "mean", "median"]).reset_index()
+        summary_df = plot_l.groupby("mode")[["distance_km", "minutes"]].agg(["count", "mean", "median"]).round(2).reset_index()
         summary_df.columns = [c if isinstance(c, str) else "_".join(c).strip("_") for c in summary_df.columns]
         aesthetics_spec = f"x=Distance (km, {'Log10' if log_scale else 'Linear'}), y=Minutes ({'Log10' if log_scale else 'Linear'}), color=Mode (cab/walk), size=Fixed, coords=Cartesian."
         how_text = f"Plots `{len(plot_l)}` directed route legs colored by categorical `mode` (`cab` vs `walk`). Association is descriptive, not causal."
@@ -269,6 +269,8 @@ def render_unit4_visualization_gallery() -> None:
         how_text = f"Represents `p={k_c}/{n_c}={p:.1%}` as `{filled}` out of 20 discrete equal-probability units paired with exact 95% Wilson bounds."
 
     else:  # Chronological Time Line
+        if not city_filter.startswith("All"):
+            st.caption(f"Note: Trip timestamps in `karnataka_trips.csv` cover all 4 cities combined; city filter applies to POI and Travel Matrix views.")
         tsa = audit_and_evaluate_karnataka_tsa()
         if not tsa["ok"]:
             st.warning(tsa["reason"])
