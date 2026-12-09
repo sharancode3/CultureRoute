@@ -421,10 +421,11 @@ def _query_local_ollama_plan(question: str, df: pd.DataFrame, model_name: str, o
     return plan, f"**Deterministic Fallback (Ollama Offline/Unavailable):** {rationale}", False
 
 
-def _render_output_console(out: Dict[str, Any], key_suffix: str) -> None:
+def _render_output_console(out: Dict[str, Any], key_suffix: str, source_label: str = "Safe Operation Editor") -> None:
     """Render Output Console below editor & local chat."""
+    st.markdown('<div id="execution-output-console"></div>', unsafe_allow_html=True)
     with st.container(border=True):
-        st.markdown("#### Execution Output Console")
+        st.markdown(f"#### 4. Execution Output Console · `{source_label}`")
         if not out["ok"]:
             st.error(f"Blocked / Invalid ({out['ms']} ms): {out['error']}")
             return
@@ -446,6 +447,29 @@ def _render_output_console(out: Dict[str, Any], key_suffix: str) -> None:
             c1, c2 = st.columns(2)
             c1.download_button("Export Derived CSV", data=export_dataframe_to_csv(res_df), file_name="unit5_output.csv", mime="text/csv", use_container_width=True, key=f"u5_csv_{key_suffix}")
             c2.download_button("Export Derived Parquet", data=export_dataframe_to_parquet(res_df), file_name="unit5_output.parquet", mime="application/octet-stream", use_container_width=True, key=f"u5_pq_{key_suffix}")
+
+
+def _run_editor_text(editor_val: str, exec_mode: str, df: pd.DataFrame, sel_file: str) -> Dict[str, Any]:
+    """Execute current editor content in either Safe Operation Plan or Read-Only SQL mode."""
+    if exec_mode.startswith("Safe Operation"):
+        plan, p_err = parse_safe_editor_input(editor_val)
+        if p_err:
+            return {"ok": False, "error": p_err, "ms": 0.0, "stdout": "", "result": None, "fig": None, "trace": "", "pandas_code": ""}
+        return execute_safe_plan(plan, df, sel_file)
+    sql_res = ReadOnlySQLSandbox().execute_dataframe_query(editor_val, df, table_name="data")
+    if sql_res.is_success:
+        sql_df = pd.DataFrame(sql_res.rows, columns=sql_res.columns)
+        return {
+            "ok": True,
+            "error": None,
+            "ms": round(sql_res.execution_time_ms, 2),
+            "stdout": f"Read-Only SQLite Authorizer executed SELECT ({sql_res.row_count} rows).",
+            "result": sql_df,
+            "fig": None,
+            "pandas_code": f"# Equivalent SQL executed on read-only SQLite memory table `data`:\n# {editor_val}",
+            "trace": f"Source ({sel_file}) -> SQLite Read-Only Authorizer -> {sql_res.row_count} rows",
+        }
+    return {"ok": False, "error": sql_res.error_message or "SQL blocked", "ms": 0.0, "stdout": "", "result": None, "fig": None, "trace": "", "pandas_code": ""}
 
 
 @st.fragment
@@ -475,9 +499,14 @@ def _render_devlab_workbench() -> None:
     fmt = "Semi-Structured JSON (Normalized Table)" if sel_file.endswith(".json") else "Structured CSV"
     st.caption(f"**Format:** {fmt} | **Rows:** `{len(df):,}` | **Columns (`{len(df.columns)}`):** `{', '.join(df.columns[:10])}{'...' if len(df.columns) > 10 else ''}`")
 
-    num_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
+    num_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c]) and not c.lower().endswith("_id") and c.lower() not in {"lat", "lng"}]
+    if not num_cols:
+        num_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
     cat_cols = [c for c in df.columns if not pd.api.types.is_numeric_dtype(df[c])]
-    n_col = num_cols[0] if num_cols else df.columns[0]
+    n_col = next(
+        (c for c in ["entry_cost", "popularity_score", "typical_duration_minutes", "minutes", "distance_km", "cost", "nightly_rate", "expected_footfall", "rating"] if c in num_cols),
+        num_cols[0] if num_cols else df.columns[0],
+    )
     g_col = next((c for c in ["city_name", "poi_category", "mode", "status"] if c in df.columns), cat_cols[0] if cat_cols else df.columns[0])
 
     if exec_mode.startswith("Safe Operation"):
@@ -497,25 +526,42 @@ def _render_devlab_workbench() -> None:
             "SQL · Top 10 Sorted": f"SELECT * FROM data ORDER BY {n_col} DESC LIMIT 10",
         }
 
+    lesson_keys = list(lessons.keys())
     sig = f"{sel_file}|{exec_mode}"
     if st.session_state.get("devlab_last_sig") != sig:
         st.session_state["devlab_last_sig"] = sig
-        first_val = lessons[list(lessons.keys())[0]]
-        st.session_state["devlab_code_text"] = first_val
+        first_key = lesson_keys[0]
+        st.session_state["devlab_recipe_select"] = first_key
+        st.session_state["devlab_last_lesson"] = first_key
+        st.session_state["devlab_code_text"] = lessons[first_key]
+        st.session_state["devlab_editor_textarea"] = lessons[first_key]
         st.session_state.pop("devlab_chat_out", None)
+        st.session_state.pop("devlab_editor_feedback", None)
+        st.session_state.pop("devlab_pending_editor_text", None)
 
-    # 2. Editor, Run, Reset
+    # Apply any deferred editor text update BEFORE instantiating st.text_area
+    if "devlab_pending_editor_text" in st.session_state:
+        pending_txt = st.session_state.pop("devlab_pending_editor_text")
+        st.session_state["devlab_code_text"] = pending_txt
+        st.session_state["devlab_editor_textarea"] = pending_txt
+
+    # 2. Editor, Preset, Run, Reset
     r_sel, r_load = st.columns([2.2, 0.8], vertical_alignment="bottom")
     with r_sel:
-        chosen_lesson = st.selectbox("Unit 5 Guided Lesson Preset", list(lessons.keys()), key="devlab_recipe_select")
+        chosen_lesson = st.selectbox("Unit 5 Guided Lesson Preset", lesson_keys, key="devlab_recipe_select")
     with r_load:
-        if st.button("Load Preset", use_container_width=True, key="devlab_load_recipe_btn"):
-            st.session_state["devlab_code_text"] = lessons[chosen_lesson]
+        load_clicked = st.button("Load Preset", use_container_width=True, key="devlab_load_recipe_btn")
+
+    # Auto-sync editor when user changes preset dropdown or clicks Load Preset
+    if load_clicked or st.session_state.get("devlab_last_lesson") != chosen_lesson:
+        st.session_state["devlab_last_lesson"] = chosen_lesson
+        st.session_state["devlab_code_text"] = lessons[chosen_lesson]
+        st.session_state["devlab_editor_textarea"] = lessons[chosen_lesson]
+        st.session_state["devlab_editor_feedback"] = f"Loaded `{chosen_lesson}` into editor — click **Run Editor Operation** to execute."
 
     editor_val = st.text_area(
         "2. Safe Operation Editor (Allowlisted JSON DSL or Read-Only SQL — no `exec`/`eval`)",
-        value=st.session_state["devlab_code_text"],
-        height=170,
+        height=155,
         key="devlab_editor_textarea",
     )
     st.session_state["devlab_code_text"] = editor_val
@@ -524,9 +570,17 @@ def _render_devlab_workbench() -> None:
     with b_run:
         run_clicked = st.button("Run Editor Operation", type="primary", use_container_width=True, key="devlab_run_btn")
     with b_rst:
-        if st.button("Reset Editor", use_container_width=True, key="devlab_reset_btn"):
-            st.session_state["devlab_code_text"] = lessons[list(lessons.keys())[0]]
-            st.session_state.pop("devlab_chat_out", None)
+        reset_clicked = st.button("Reset Editor", use_container_width=True, key="devlab_reset_btn")
+
+    if reset_clicked:
+        first_key = lesson_keys[0]
+        st.session_state["devlab_last_lesson"] = first_key
+        st.session_state["devlab_pending_editor_text"] = lessons[first_key]
+        st.session_state.pop("devlab_chat_out", None)
+        st.session_state["devlab_editor_feedback"] = "Editor reset to default preset."
+        st.rerun(scope="fragment")
+
+    editor_status_slot = st.empty()
 
     # 3. IMMEDIATELY BELOW EDITOR: Local Ollama Chat Assistant
     st.markdown("---")
@@ -559,13 +613,28 @@ def _render_devlab_workbench() -> None:
         clear_chat = ch_clear.form_submit_button("Clear Chat", use_container_width=True)
     if clear_chat:
         st.session_state.pop("devlab_chat_out", None)
+        st.session_state.pop("devlab_editor_feedback", None)
     if stop_chat:
         st.session_state.pop("devlab_chat_out", None)
         st.info("Local assistant request stopped/cleared cleanly.")
 
     # Execute either Chat request or Editor Run
     active_output: Optional[Dict[str, Any]] = None
-    if send_chat and chat_prompt.strip():
+    output_source = "Safe Operation Editor"
+
+    if run_clicked:
+        st.session_state.pop("devlab_chat_out", None)
+        active_output = _run_editor_text(editor_val, exec_mode, df, sel_file)
+        output_source = "Safe Operation Editor"
+        if active_output["ok"]:
+            row_n = len(active_output["result"]) if isinstance(active_output.get("result"), pd.DataFrame) else 0
+            has_chart = " + Plotly chart" if active_output.get("fig") is not None else ""
+            editor_status_slot.success(
+                f"Editor Executed Safely (`{active_output['ms']} ms`) — **{row_n} rows{has_chart}** rendered in **4. Execution Output Console** below."
+            )
+        else:
+            editor_status_slot.error(f"Editor Error: {active_output['error']}")
+    elif send_chat and chat_prompt.strip():
         known_keywords = (
             "compare", "entry", "cost", "fee", "city", "cities", "category", "missing", "null", "schema",
             "describe", "stats", "mean", "median", "regex", "pattern", "search", "multiindex", "hierarchy",
@@ -581,43 +650,27 @@ def _render_devlab_workbench() -> None:
             )
         else:
             ai_plan, ai_note, used_llm = _query_local_ollama_plan(chat_prompt.strip(), df, ai_model, ai_pref)
-            st.session_state["devlab_code_text"] = json.dumps(ai_plan, indent=2)
+            plan_json = json.dumps(ai_plan, indent=2)
             out = execute_safe_plan(ai_plan, df, sel_file)
-            st.session_state["devlab_chat_out"] = {"note": ai_note, "out": out}
-            active_output = out
+            st.session_state["devlab_chat_out"] = {"note": ai_note, "out": out, "model": ai_model}
+            st.session_state["devlab_pending_editor_text"] = plan_json
+            st.rerun(scope="fragment")
     elif send_chat and not chat_prompt.strip():
         st.warning("Enter an analysis question before clicking Send.")
-    elif "devlab_chat_out" in st.session_state and not run_clicked:
+    elif "devlab_chat_out" in st.session_state:
         saved = st.session_state["devlab_chat_out"]
         st.info(saved["note"])
         active_output = saved["out"]
+        output_source = "Local Assistant"
 
-    if active_output is None or run_clicked:
-        if exec_mode.startswith("Safe Operation"):
-            plan, p_err = parse_safe_editor_input(editor_val)
-            if p_err:
-                active_output = {"ok": False, "error": p_err, "ms": 0.0, "stdout": "", "result": None, "fig": None, "trace": "", "pandas_code": ""}
-            else:
-                active_output = execute_safe_plan(plan, df, sel_file)
-        else:
-            sql_res = ReadOnlySQLSandbox().execute_dataframe_query(editor_val, df, table_name="data")
-            if sql_res.is_success:
-                sql_df = pd.DataFrame(sql_res.rows, columns=sql_res.columns)
-                active_output = {
-                    "ok": True,
-                    "error": None,
-                    "ms": round(sql_res.execution_time_ms, 2),
-                    "stdout": f"Read-Only SQLite Authorizer executed SELECT ({sql_res.row_count} rows).",
-                    "result": sql_df,
-                    "fig": None,
-                    "pandas_code": f"# Equivalent SQL executed on read-only SQLite memory table `data`:\n# {editor_val}",
-                    "trace": f"Source ({sel_file}) -> SQLite Read-Only Authorizer -> {sql_res.row_count} rows",
-                }
-            else:
-                active_output = {"ok": False, "error": sql_res.error_message or "SQL blocked", "ms": 0.0, "stdout": "", "result": None, "fig": None, "trace": "", "pandas_code": ""}
+    if st.session_state.get("devlab_editor_feedback") and not run_clicked:
+        editor_status_slot.info(st.session_state.pop("devlab_editor_feedback"))
+
+    if active_output is None:
+        active_output = _run_editor_text(editor_val, exec_mode, df, sel_file)
 
     # 4. Output Console Below Chat
-    _render_output_console(active_output, key_suffix="main")
+    _render_output_console(active_output, key_suffix="main", source_label=output_source)
 
     # 5. Compact Unit 5 Reference & Concept-Only Limitations
     with st.expander("Unit 5 Syllabus Reference & Concept-Only Topics", expanded=False):
