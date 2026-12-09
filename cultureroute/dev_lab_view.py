@@ -201,7 +201,8 @@ def execute_safe_plan(plan: Dict[str, Any], df: pd.DataFrame, file_name: str) ->
     elif op == "vectorize":
         if metric_col in work.columns and pd.api.types.is_numeric_dtype(work[metric_col]):
             s_num = pd.to_numeric(work[metric_col], errors="coerce")
-            res_v = work[[c for c in [group_col, metric_col] if c in work.columns]].copy()
+            vec_cols = list(dict.fromkeys(c for c in [group_col, metric_col] if c in work.columns))
+            res_v = work[vec_cols].copy()
             res_v[f"{metric_col}_zscore"] = ((s_num - s_num.mean()) / (s_num.std(ddof=1) or 1.0)).round(3)
             res_v[f"{metric_col}_pct_of_max"] = (s_num / (s_num.max() or 1.0) * 100.0).round(1)
             result_df = res_v.head(limit)
@@ -228,7 +229,8 @@ def execute_safe_plan(plan: Dict[str, Any], df: pd.DataFrame, file_name: str) ->
         pat = str(plan.get("regex_pattern") or r"(?:heritage|fort|temple|palace|museum)")
         matched_mask = work[r_col].astype(str).str.contains(pat, case=False, regex=True, na=False)
         tokens = work[r_col].astype(str).str.findall(pat, flags=re.IGNORECASE)
-        res_view = work.loc[matched_mask, [c for c in [r_col, group_col, metric_col] if c in work.columns]].copy()
+        regex_cols = list(dict.fromkeys(c for c in [r_col, group_col, metric_col] if c in work.columns))
+        res_view = work.loc[matched_mask, regex_cols].copy()
         res_view["Matched Token"] = tokens[matched_mask].apply(lambda x: ", ".join(str(t) for t in x[:3]) if isinstance(x, list) else "")
         result_df = res_view.head(limit)
         stdout_lines.append(f"Regex `{pat}` on `{r_col}` matched {int(matched_mask.sum())} / {len(work)} rows.")
@@ -459,6 +461,8 @@ def _render_output_console(out: Dict[str, Any], key_suffix: str, source_label: s
 
         res_df = out.get("result")
         if isinstance(res_df, pd.DataFrame) and not res_df.empty:
+            if res_df.columns.duplicated().any():
+                res_df = res_df.loc[:, ~res_df.columns.duplicated()]
             st.dataframe(res_df, width="stretch", hide_index=True, height=280)
             c1, c2 = st.columns(2)
             c1.download_button("Export Derived CSV", data=export_dataframe_to_csv(res_df), file_name="unit5_output.csv", mime="text/csv", use_container_width=True, key=f"u5_csv_{key_suffix}")
@@ -525,12 +529,14 @@ def _render_devlab_workbench() -> None:
     )
     g_col = next((c for c in ["city_name", "poi_category", "mode", "status"] if c in df.columns), cat_cols[0] if cat_cols else df.columns[0])
 
+    r_col_default = next((c for c in ["name", "poi_category", "title", "tags", "city_name"] if c in df.columns), g_col)
+
     if exec_mode.startswith("Safe Operation"):
         lessons = {
             "Unit 5 · Schema & Missingness Audit": json.dumps({"operation": "missing", "chart_type": "none", "limit": 25}, indent=2),
             "Unit 5 · GroupBy + Bar Chart": json.dumps({"operation": "groupby", "group_col": g_col, "metric_col": n_col, "chart_type": "bar", "limit": 25}, indent=2),
             "Unit 5 · Hierarchical MultiIndex Aggregation": json.dumps({"operation": "multiindex", "group_col": g_col, "metric_col": n_col, "chart_type": "none", "limit": 25}, indent=2),
-            "Unit 5 · Regex String Search (.str.contains)": json.dumps({"operation": "regex", "regex_col": g_col, "regex_pattern": "Hampi|heritage|temple|cab", "chart_type": "none", "limit": 20}, indent=2),
+            "Unit 5 · Regex String Search (.str.contains)": json.dumps({"operation": "regex", "regex_col": r_col_default, "regex_pattern": "Hampi|heritage|temple|palace|cab", "chart_type": "none", "limit": 20}, indent=2),
             "Unit 5 · Crosstab Pivot Table": json.dumps({"operation": "pivot", "group_col": g_col, "chart_type": "none", "limit": 25}, indent=2),
             "Unit 5 · Vectorized Z-Score & Scale": json.dumps({"operation": "vectorize", "group_col": g_col, "metric_col": n_col, "chart_type": "none", "limit": 20}, indent=2),
             "Unit 4 · Distribution Histogram": json.dumps({"operation": "describe", "group_col": g_col, "metric_col": n_col, "chart_type": "histogram", "limit": 25}, indent=2),
