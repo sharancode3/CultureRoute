@@ -83,20 +83,30 @@ def build_karnataka_datasets() -> dict[str, int]:
         events_df.to_csv(OUT_DIR / "karnataka_events_festivals.csv", index=False)
         counts["karnataka_events_festivals.csv"] = len(events_df)
 
-        # 5. User interactions matched to Karnataka POIs
-        inter_df = pd.read_sql_query(
-            """
-            SELECT ui.*, c.name AS city_name, a.name AS poi_name, a.poi_category
-            FROM user_interactions ui
-            JOIN activities_poi a ON ui.entity_type = 'poi' AND ui.entity_id = a.poi_id
-            JOIN cities c ON c.city_id = a.city_id
-            WHERE c.state = 'Karnataka'
-            ORDER BY ui.occurred_at
-            """,
-            conn,
-        )
-        inter_df.to_csv(OUT_DIR / "karnataka_user_interactions.csv", index=False)
-        counts["karnataka_user_interactions.csv"] = len(inter_df)
+        existing_tables = {
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+
+        # 5. User interactions matched to Karnataka POIs (preserve existing if not in SmartTrip DB)
+        if "user_interactions" in existing_tables:
+            inter_df = pd.read_sql_query(
+                """
+                SELECT ui.*, c.name AS city_name, a.name AS poi_name, a.poi_category
+                FROM user_interactions ui
+                JOIN activities_poi a ON ui.entity_type = 'poi' AND ui.entity_id = a.poi_id
+                JOIN cities c ON c.city_id = a.city_id
+                WHERE c.state = 'Karnataka'
+                ORDER BY ui.occurred_at
+                """,
+                conn,
+            )
+            inter_df.to_csv(OUT_DIR / "karnataka_user_interactions.csv", index=False)
+            counts["karnataka_user_interactions.csv"] = len(inter_df)
+        elif (OUT_DIR / "karnataka_user_interactions.csv").exists():
+            counts["karnataka_user_interactions.csv"] = len(pd.read_csv(OUT_DIR / "karnataka_user_interactions.csv"))
 
         # 6. Trips targeting Karnataka cities
         trips_df = pd.read_sql_query(
@@ -146,19 +156,22 @@ def build_karnataka_datasets() -> dict[str, int]:
         hotels_df.to_csv(OUT_DIR / "karnataka_hotels.csv", index=False)
         counts["karnataka_hotels.csv"] = len(hotels_df)
 
-        # 9. Tour guides in Karnataka
-        guides_df = pd.read_sql_query(
-            """
-            SELECT g.*, c.name AS city_name
-            FROM tour_guides g
-            JOIN cities c ON c.city_id = g.city_id
-            WHERE c.state = 'Karnataka'
-            ORDER BY c.name, g.rating DESC
-            """,
-            conn,
-        )
-        guides_df.to_csv(OUT_DIR / "karnataka_tour_guides.csv", index=False)
-        counts["karnataka_tour_guides.csv"] = len(guides_df)
+        # 9. Tour guides in Karnataka (preserve existing if not in SmartTrip DB)
+        if "tour_guides" in existing_tables:
+            guides_df = pd.read_sql_query(
+                """
+                SELECT g.*, c.name AS city_name
+                FROM tour_guides g
+                JOIN cities c ON c.city_id = g.city_id
+                WHERE c.state = 'Karnataka'
+                ORDER BY c.name, g.rating DESC
+                """,
+                conn,
+            )
+            guides_df.to_csv(OUT_DIR / "karnataka_tour_guides.csv", index=False)
+            counts["karnataka_tour_guides.csv"] = len(guides_df)
+        elif (OUT_DIR / "karnataka_tour_guides.csv").exists():
+            counts["karnataka_tour_guides.csv"] = len(pd.read_csv(OUT_DIR / "karnataka_tour_guides.csv"))
 
         # 10. Airports in Karnataka
         airports_df = pd.read_sql_query(

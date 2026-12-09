@@ -1,52 +1,51 @@
-"""CultureRoute Tabular Supervised Prediction Engine (Stage P6).
+"""CultureRoute Simple Predictive & Syllabus Unit 3 Models Engine.
 
-Implements:
-1. Panel Construction:
-   - 45 Indian study cities x 57 complete Monday-Sunday weeks = 2,565 city-week panel rows.
-   - 2,138 qualifying cultural actions within complete weeks (14 July 2025 - 16 August 2026).
-   - 1,191 zero-count city-weeks (46.4% sparsity).
-2. Feature Engineering (Strict Zero Leakage):
-   - City identity (one-hot encoded).
-   - lag_1 (count at t-1).
-   - lag_2 (count at t-2).
-   - trailing_4w_mean (past 4 weeks rolling mean: mean of t-4..t-1, shifted strictly before rolling).
-   - 4-week history initialization leaves 2,385 eligible panel rows.
-3. Chronological Time Partitioning:
-   - Training window: Weeks 5..45 (41 weeks x 45 cities = 1,845 rows).
-   - Holdout test window: Weeks 46..57 (Last 12 complete weeks x 45 cities = 540 rows).
-4. Supervised Model:
-   - scikit-learn PoissonRegressor(alpha=1.0, max_iter=300).
-   - Evaluated out-of-sample against:
-     * Baseline 1: Previous-week count (lag_1).
-     * Baseline 2: Trailing 4-week mean.
-   - Evaluated using MAE in interactions per city-week, RMSE, and zero vs nonzero stratification.
-5. Dated Prediction:
-   - Target week: 2026-08-17 (first week after complete snapshot cutoff).
-   - Per-city predicted cultural interaction counts with Poisson 95% confidence bounds.
-6. Local Reproducible Artifact:
-   - Saved to models/poisson_model_artifact.json with full provenance, metrics, and coefficients.
+Provides clean, interpretable models aligned strictly with DEV Unit 3:
+1. Multiple Linear Regression (OLS):
+   - Predicts directed leg duration (minutes) and carbon (kg) from distance & mode
+     across Karnataka (424 legs) or SmartTrip India (4,832 legs).
+2. Logistic Regression Classifier:
+   - Classifies cultural vs non-cultural attractions from cost, duration, popularity, and value.
+3. K-Means Cluster Analysis:
+   - Segments Karnataka (60 POIs) or SmartTrip (675 POIs) into tourism profiles.
+4. Weekly Cultural Stops Count GLM (PoissonRegressor):
+   - Chronological panel across 45 SmartTrip Indian cities using trip creation weeks
+     (strict past-only lag_1, lag_2, trailing_4w_mean) with 95% Poisson CI.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 import json
-import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
+from scipy.stats import poisson
+from sklearn.cluster import KMeans
 from sklearn.compose import ColumnTransformer
-from sklearn.linear_model import PoissonRegressor
-from sklearn.metrics import mean_absolute_error, root_mean_squared_error
+from sklearn.linear_model import LinearRegression, LogisticRegression, PoissonRegressor
+from sklearn.metrics import (
+    accuracy_score,
+    confusion_matrix,
+    mean_absolute_error,
+    r2_score,
+    root_mean_squared_error,
+)
+from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from cultureroute.study_data import open_study_databases
+from cultureroute.study_data import (
+    CULTURAL_CATEGORIES,
+    _scoped_selected_sql,
+    load_karnataka_table,
+    open_study_database,
+)
 
 ARTIFACT_DIR = Path(__file__).resolve().parent.parent / "models"
 ARTIFACT_PATH = ARTIFACT_DIR / "poisson_model_artifact.json"
@@ -79,25 +78,20 @@ class ModelEvaluation:
     test_weeks_count: int
     test_start_week: str
     test_end_week: str
-    # Primary metrics (MAE in interactions per city-week)
     model_mae: float
     baseline_prev_mae: float
     baseline_4w_mae: float
-    # RMSE metrics
     model_rmse: float
     baseline_prev_rmse: float
     baseline_4w_rmse: float
-    # Stratified: Zero targets
     zero_targets_count: int
     zero_model_mae: float
     zero_base_prev_mae: float
     zero_base_4w_mae: float
-    # Stratified: Non-zero targets
     nonzero_targets_count: int
     nonzero_model_mae: float
     nonzero_base_prev_mae: float
     nonzero_base_4w_mae: float
-    # Detailed test predictions dataframe
     test_predictions_df: pd.DataFrame
 
 
@@ -109,65 +103,202 @@ class DatedPredictionResult:
     total_predicted_interactions: float
 
 
+# ------------------------------------------------------------------------------
+# Unit 3 Simple Models (Linear Regression, Logistic Regression, K-Means)
+# ------------------------------------------------------------------------------
+
+@lru_cache(maxsize=8)
+def fit_travel_linear_regression(dataset: str = "Karnataka") -> Dict[str, Any]:
+    """Fit OLS Multiple Linear Regression predicting travel minutes from distance_km and mode."""
+    if dataset.lower().startswith("karnataka"):
+        df = load_karnataka_table("karnataka_travel_matrix.csv").copy()
+    else:
+        with open_study_database() as smart:
+            df = pd.read_sql_query("""
+                SELECT m.mode, m.minutes, m.distance_km, m.carbon_kg, m.cost, c.name as city_name
+                FROM poi_travel_matrix m
+                JOIN activities_poi a ON a.poi_id = m.origin_poi_id
+                JOIN cities c ON c.city_id = a.city_id
+                WHERE c.country_code = 'IN'
+            """, smart)
+
+    df = df.dropna(subset=["distance_km", "minutes", "mode"]).copy()
+    df["is_cab"] = (df["mode"] == "cab").astype(int)
+
+    X = df[["distance_km", "is_cab"]]
+    y = pd.to_numeric(df["minutes"], errors="coerce")
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=42)
+
+    reg = LinearRegression().fit(X_train, y_train)
+    y_pred = reg.predict(X_test)
+
+    eval_df = X_test.copy()
+    eval_df["mode"] = np.where(eval_df["is_cab"] == 1, "cab", "walk")
+    eval_df["actual_minutes"] = y_test.values
+    eval_df["predicted_minutes"] = np.round(y_pred, 2)
+    eval_df["residual"] = np.round(eval_df["actual_minutes"] - eval_df["predicted_minutes"], 2)
+
+    return {
+        "dataset": dataset,
+        "n_rows": len(df),
+        "r2": round(float(r2_score(y_test, y_pred)), 4),
+        "mae": round(float(mean_absolute_error(y_test, y_pred)), 3),
+        "rmse": round(float(root_mean_squared_error(y_test, y_pred)), 3),
+        "intercept": round(float(reg.intercept_), 3),
+        "coef_distance_km": round(float(reg.coef_[0]), 3),
+        "coef_is_cab": round(float(reg.coef_[1]), 3),
+        "eval_df": eval_df.reset_index(drop=True),
+    }
+
+
+@lru_cache(maxsize=8)
+def fit_cultural_logistic_classifier(dataset: str = "Karnataka") -> Dict[str, Any]:
+    """Fit Logistic Regression classifying cultural vs non-cultural attractions."""
+    if dataset.lower().startswith("karnataka"):
+        df = load_karnataka_table("karnataka_attractions_poi.csv").copy()
+    else:
+        with open_study_database() as smart:
+            df = pd.read_sql_query("""
+                SELECT a.poi_id, a.name, c.name as city_name, a.poi_category,
+                       CAST(a.entry_cost AS REAL) as entry_cost,
+                       a.typical_duration_minutes, a.popularity_score, a.value_score
+                FROM activities_poi a JOIN cities c USING(city_id)
+                WHERE c.country_code = 'IN'
+            """, smart)
+
+    feat_cols = ["entry_cost", "typical_duration_minutes", "popularity_score", "value_score"]
+    df = df.dropna(subset=feat_cols + ["poi_category"]).copy()
+    df["is_cultural"] = df["poi_category"].isin(CULTURAL_CATEGORIES).astype(int)
+
+    X = df[feat_cols].apply(pd.to_numeric, errors="coerce")
+    y = df["is_cultural"]
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=42, stratify=y)
+
+    pipe = Pipeline([
+        ("scaler", StandardScaler()),
+        ("clf", LogisticRegression(max_iter=500, random_state=42)),
+    ])
+    pipe.fit(X_train, y_train)
+    y_pred = pipe.predict(X_test)
+    y_prob = pipe.predict_proba(X_test)[:, 1]
+
+    clf = pipe.named_steps["clf"]
+    coef_df = pd.DataFrame({
+        "Feature": feat_cols,
+        "Std Coefficient": np.round(clf.coef_[0], 3),
+        "Odds Ratio": np.round(np.exp(clf.coef_[0]), 3),
+    })
+
+    return {
+        "dataset": dataset,
+        "n_rows": len(df),
+        "accuracy": round(float(accuracy_score(y_test, y_pred)), 4),
+        "confusion_matrix": confusion_matrix(y_test, y_pred).tolist(),
+        "coef_df": coef_df,
+        "test_probs": pd.DataFrame({
+            "actual_cultural": y_test.values,
+            "pred_cultural": y_pred,
+            "prob_cultural": np.round(y_prob, 3),
+        }),
+    }
+
+
+@lru_cache(maxsize=12)
+def fit_attraction_kmeans_clusters(dataset: str = "Karnataka", n_clusters: int = 3) -> Dict[str, Any]:
+    """Fit K-Means Cluster Analysis segmenting attractions by cost, duration, and popularity."""
+    if dataset.lower().startswith("karnataka"):
+        df = load_karnataka_table("karnataka_attractions_poi.csv").copy()
+    else:
+        with open_study_database() as smart:
+            df = pd.read_sql_query("""
+                SELECT a.poi_id, a.name, c.name as city_name, a.poi_category,
+                       CAST(a.entry_cost AS REAL) as entry_cost,
+                       a.typical_duration_minutes, a.popularity_score, a.value_score
+                FROM activities_poi a JOIN cities c USING(city_id)
+                WHERE c.country_code = 'IN'
+            """, smart)
+
+    feat_cols = ["entry_cost", "typical_duration_minutes", "popularity_score", "value_score"]
+    df = df.dropna(subset=feat_cols).copy()
+    X = StandardScaler().fit_transform(df[feat_cols].apply(pd.to_numeric, errors="coerce"))
+    km = KMeans(n_clusters=n_clusters, n_init=10, random_state=42)
+    df["cluster_id"] = km.fit_predict(X)
+    df["Cluster"] = df["cluster_id"].map(lambda c: f"Cluster {c + 1}")
+
+    summary_df = (
+        df.groupby("Cluster")
+        .agg(
+            attractions=("poi_id", "count"),
+            avg_cost=("entry_cost", "mean"),
+            avg_duration_min=("typical_duration_minutes", "mean"),
+            avg_popularity=("popularity_score", "mean"),
+            avg_value=("value_score", "mean"),
+        )
+        .round(2)
+        .reset_index()
+    )
+    return {
+        "dataset": dataset,
+        "n_clusters": n_clusters,
+        "clustered_df": df,
+        "summary_df": summary_df,
+    }
+
+
+# ------------------------------------------------------------------------------
+# Pure SmartTrip Weekly Scheduled Cultural Stops Panel & Poisson GLM
+# ------------------------------------------------------------------------------
+
 @lru_cache(maxsize=1)
 def build_city_week_panel() -> PanelDataset:
-    """Build the balanced 45 cities x 57 weeks panel and engineer past-only lag features."""
-    with open_study_databases() as (smart, _):
+    """Build 45 SmartTrip Indian cities x weekly scheduled cultural stops panel."""
+    with open_study_database() as smart:
         city_rows = smart.execute(
             "SELECT city_id, name, state FROM cities WHERE country_code='IN' ORDER BY city_id"
         ).fetchall()
         cities = [{"city_id": r["city_id"], "name": r["name"], "state": r["state"]} for r in city_rows]
 
         cultural_pred = "('heritage','museum','religious','food')"
-        sql = f"""
-            SELECT u.occurred_at, c.city_id, c.name as city_name
-            FROM wm.user_interactions u
-            JOIN activities_poi a ON u.entity_type='poi' AND u.entity_id=a.poi_id
-            JOIN cities c ON c.city_id=a.city_id
-            WHERE c.country_code='IN' AND a.poi_category IN {cultural_pred}
-        """
-        actions = smart.execute(sql).fetchall()
+        actions = smart.execute(
+            _scoped_selected_sql("t.created_at, c.city_id, c.name as city_name")
+            + f" AND a.poi_category IN {cultural_pred}"
+        ).fetchall()
 
-    # Determine unique Mondays and drop partial trailing week
     week_counter: Counter = Counter()
     for ts, cid, cname in actions:
-        d = datetime.fromisoformat(ts).date()
-        m = d - timedelta(days=d.weekday())
-        week_counter[m] += 1
+        d = datetime.fromisoformat(str(ts)).date()
+        week_counter[d - timedelta(days=d.weekday())] += 1
 
     sorted_mondays = sorted(week_counter.keys())
-    complete_mondays = sorted_mondays[:-1]  # Exclude partial trailing week (57 complete weeks)
+    complete_mondays = sorted_mondays[:-1] if len(sorted_mondays) > 12 else sorted_mondays
+    complete_set = set(complete_mondays)
 
-    # Count interactions per (city_id, monday) within complete weeks
     city_week_counts: Counter = Counter()
     qualifying_count = 0
     for ts, cid, cname in actions:
-        d = datetime.fromisoformat(ts).date()
+        d = datetime.fromisoformat(str(ts)).date()
         m = d - timedelta(days=d.weekday())
-        if m in complete_mondays:
+        if m in complete_set:
             city_week_counts[(cid, m)] += 1
             qualifying_count += 1
 
-    # Balanced Cartesian product: 45 cities x 57 weeks = 2,565 rows
     records = []
     for c in cities:
         cid = c["city_id"]
         cname = c["name"]
         for m in complete_mondays:
-            cnt = city_week_counts.get((cid, m), 0)
             records.append({
                 "city_id": cid,
                 "city_name": cname,
                 "state": c["state"],
                 "week_start": str(m),
-                "interaction_count": cnt,
+                "interaction_count": city_week_counts.get((cid, m), 0),
             })
 
     panel_df = pd.DataFrame(records)
     panel_df["week_date"] = pd.to_datetime(panel_df["week_start"])
     panel_df = panel_df.sort_values(["city_id", "week_date"]).reset_index(drop=True)
 
-    # Feature engineering: strictly past-only lag features per city
     panel_df["lag_1"] = panel_df.groupby("city_id")["interaction_count"].shift(1)
     panel_df["lag_2"] = panel_df.groupby("city_id")["interaction_count"].shift(2)
     panel_df["trailing_4w_mean"] = (
@@ -179,12 +310,12 @@ def build_city_week_panel() -> PanelDataset:
 
     eligible_df = panel_df.dropna(subset=["lag_1", "lag_2", "trailing_4w_mean"]).copy().reset_index(drop=True)
     eligible_weeks = sorted(eligible_df["week_start"].unique())
-    test_weeks = eligible_weeks[-12:]
-    train_weeks = eligible_weeks[:-12]
+    eval_n = min(10, max(2, len(eligible_weeks) // 4))
+    test_weeks = eligible_weeks[-eval_n:]
+    train_weeks = eligible_weeks[:-eval_n]
 
     train_df = eligible_df[eligible_df["week_start"].isin(train_weeks)].copy().reset_index(drop=True)
     test_df = eligible_df[eligible_df["week_start"].isin(test_weeks)].copy().reset_index(drop=True)
-
     zero_count = int((panel_df["interaction_count"] == 0).sum())
 
     return PanelDataset(
@@ -208,7 +339,7 @@ def build_city_week_panel() -> PanelDataset:
 def train_and_evaluate_poisson_model(
     alpha: float = 1.0, save_artifact: bool = True
 ) -> Tuple[ModelEvaluation, DatedPredictionResult, Pipeline]:
-    """Train PoissonRegressor on historical training window and evaluate on the 12-week holdout."""
+    """Train PoissonRegressor on SmartTrip cultural scheduled stops and evaluate on holdout."""
     dataset = build_city_week_panel()
     features = ["city_id", "lag_1", "lag_2", "trailing_4w_mean"]
 
@@ -223,16 +354,13 @@ def train_and_evaluate_poisson_model(
             ("num", "passthrough", ["lag_1", "lag_2", "trailing_4w_mean"]),
         ]
     )
-
     pipeline = Pipeline([
         ("prep", preprocessor),
         ("reg", PoissonRegressor(alpha=alpha, max_iter=300)),
     ])
-
     pipeline.fit(X_train, y_train)
     y_pred = pipeline.predict(X_test)
 
-    # Detailed test evaluation
     eval_df = dataset.test_df.copy()
     eval_df["y_pred"] = y_pred
     eval_df["base_prev"] = eval_df["lag_1"]
@@ -241,7 +369,6 @@ def train_and_evaluate_poisson_model(
     eval_df["base_prev_abs_err"] = (eval_df["interaction_count"] - eval_df["base_prev"]).abs()
     eval_df["base_4w_abs_err"] = (eval_df["interaction_count"] - eval_df["base_4w"]).abs()
 
-    # Overall metrics
     m_mae = float(mean_absolute_error(y_test, y_pred))
     bp_mae = float(mean_absolute_error(y_test, eval_df["base_prev"]))
     b4_mae = float(mean_absolute_error(y_test, eval_df["base_4w"]))
@@ -250,18 +377,17 @@ def train_and_evaluate_poisson_model(
     bp_rmse = float(root_mean_squared_error(y_test, eval_df["base_prev"]))
     b4_rmse = float(root_mean_squared_error(y_test, eval_df["base_4w"]))
 
-    # Stratified metrics: Zero vs Non-zero
     zero_mask = y_test == 0
     zero_cnt = int(zero_mask.sum())
-    z_m_mae = float(mean_absolute_error(y_test[zero_mask], y_pred[zero_mask]))
-    z_bp_mae = float(mean_absolute_error(y_test[zero_mask], eval_df.loc[zero_mask, "base_prev"]))
-    z_b4_mae = float(mean_absolute_error(y_test[zero_mask], eval_df.loc[zero_mask, "base_4w"]))
+    z_m_mae = float(mean_absolute_error(y_test[zero_mask], y_pred[zero_mask])) if zero_cnt else 0.0
+    z_bp_mae = float(mean_absolute_error(y_test[zero_mask], eval_df.loc[zero_mask, "base_prev"])) if zero_cnt else 0.0
+    z_b4_mae = float(mean_absolute_error(y_test[zero_mask], eval_df.loc[zero_mask, "base_4w"])) if zero_cnt else 0.0
 
     nonzero_mask = ~zero_mask
     nonzero_cnt = int(nonzero_mask.sum())
-    nz_m_mae = float(mean_absolute_error(y_test[nonzero_mask], y_pred[nonzero_mask]))
-    nz_bp_mae = float(mean_absolute_error(y_test[nonzero_mask], eval_df.loc[nonzero_mask, "base_prev"]))
-    nz_b4_mae = float(mean_absolute_error(y_test[nonzero_mask], eval_df.loc[nonzero_mask, "base_4w"]))
+    nz_m_mae = float(mean_absolute_error(y_test[nonzero_mask], y_pred[nonzero_mask])) if nonzero_cnt else 0.0
+    nz_bp_mae = float(mean_absolute_error(y_test[nonzero_mask], eval_df.loc[nonzero_mask, "base_prev"])) if nonzero_cnt else 0.0
+    nz_b4_mae = float(mean_absolute_error(y_test[nonzero_mask], eval_df.loc[nonzero_mask, "base_4w"])) if nonzero_cnt else 0.0
 
     test_weeks = sorted(eval_df["week_start"].unique())
     evaluation = ModelEvaluation(
@@ -289,26 +415,22 @@ def train_and_evaluate_poisson_model(
         test_predictions_df=eval_df,
     )
 
-    # Dated prediction for next week: 2026-08-17
-    # Calculated strictly using data available up to 2026-08-16 (the last complete weeks 54, 55, 56, 57)
     last_4_weeks = dataset.complete_weeks[-4:]
-    w57 = str(dataset.complete_weeks[-1])
-    w56 = str(dataset.complete_weeks[-2])
+    w_last = str(dataset.complete_weeks[-1])
+    w_prev = str(dataset.complete_weeks[-2])
+    next_week_start = str(dataset.complete_weeks[-1] + timedelta(days=7))
     last_4_str = [str(w) for w in last_4_weeks]
 
     future_rows = []
     for c in dataset.cities:
         cid = c["city_id"]
-        cname = c["name"]
         c_df = dataset.panel_df[dataset.panel_df["city_id"] == cid]
-        l1 = float(c_df[c_df["week_start"] == w57]["interaction_count"].values[0])
-        l2 = float(c_df[c_df["week_start"] == w56]["interaction_count"].values[0])
-        last4_vals = c_df[c_df["week_start"].isin(last_4_str)]["interaction_count"].values
-        t4m = float(last4_vals.mean())
-
+        l1 = float(c_df[c_df["week_start"] == w_last]["interaction_count"].values[0])
+        l2 = float(c_df[c_df["week_start"] == w_prev]["interaction_count"].values[0])
+        t4m = float(c_df[c_df["week_start"].isin(last_4_str)]["interaction_count"].values.mean())
         future_rows.append({
             "city_id": cid,
-            "city_name": cname,
+            "city_name": c["name"],
             "state": c["state"],
             "lag_1": l1,
             "lag_2": l2,
@@ -318,25 +440,19 @@ def train_and_evaluate_poisson_model(
     future_df = pd.DataFrame(future_rows)
     pred_values = pipeline.predict(future_df[features])
     future_df["predicted_interactions"] = np.round(pred_values, 3)
-
-    # Add exact 95% Poisson confidence interval using Poisson PPF quantiles
-    from scipy.stats import poisson
     future_df["ci_lower_95"] = [max(0.0, min(float(np.round(p, 3)), float(poisson.ppf(0.025, max(1e-5, p))))) for p in pred_values]
     future_df["ci_upper_95"] = [max(float(np.round(p, 3)), float(poisson.ppf(0.975, max(1e-5, p)))) for p in pred_values]
-
     future_df = future_df.sort_values("predicted_interactions", ascending=False).reset_index(drop=True)
-    city_preds = future_df.to_dict(orient="records")
-    total_predicted = float(future_df["predicted_interactions"].sum())
 
     dated_result = DatedPredictionResult(
-        target_week_start="2026-08-17",
-        snapshot_cutoff="2026-08-16",
-        city_predictions=city_preds,
-        total_predicted_interactions=round(total_predicted, 2),
+        target_week_start=next_week_start,
+        snapshot_cutoff=w_last,
+        city_predictions=future_df.to_dict(orient="records"),
+        total_predicted_interactions=round(float(future_df["predicted_interactions"].sum()), 2),
     )
 
     if save_artifact:
-        save_model_artifact(evaluation, dated_result, pipeline)
+        save_model_artifact(evaluation, dated_result, pipeline, dataset)
 
     return evaluation, dated_result, pipeline
 
@@ -345,10 +461,10 @@ def save_model_artifact(
     eval_result: ModelEvaluation,
     dated_result: DatedPredictionResult,
     model: Pipeline,
+    dataset: PanelDataset,
 ) -> None:
     """Save model provenance, metrics, and dated predictions to JSON artifact."""
     ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
-
     reg: PoissonRegressor = model.named_steps["reg"]
 
     artifact = {
@@ -356,21 +472,21 @@ def save_model_artifact(
             "model_family": "sklearn.linear_model.PoissonRegressor",
             "alpha": eval_result.alpha,
             "trained_at": datetime.now().isoformat(),
-            "target": "weekly_cultural_interactions_per_city",
+            "target": "weekly_cultural_scheduled_stops_per_city",
             "grain": "city_week",
-            "study_cities": 45,
-            "complete_weeks": 57,
-            "panel_total_rows": 2565,
-            "zero_count_city_weeks": 1191,
-            "qualifying_actions_in_panel": 2138,
-            "eligible_panel_rows": 2385,
+            "source": "SmartTrip (1).zip",
+            "study_cities": dataset.total_cities,
+            "complete_weeks": dataset.total_weeks,
+            "panel_total_rows": dataset.total_panel_rows,
+            "zero_count_city_weeks": dataset.zero_count_rows,
+            "qualifying_actions_in_panel": dataset.qualifying_actions,
+            "eligible_panel_rows": dataset.eligible_rows,
             "train_rows": eval_result.train_rows,
             "test_rows": eval_result.test_rows,
             "test_weeks_count": eval_result.test_weeks_count,
             "test_start_week": eval_result.test_start_week,
             "test_end_week": eval_result.test_end_week,
             "features": ["city_id", "lag_1", "lag_2", "trailing_4w_mean"],
-            "sklearn_version": "1.9.1",
         },
         "model_parameters": {
             "intercept": float(reg.intercept_),
@@ -395,24 +511,24 @@ def save_model_artifact(
             "nonzero_base_prev_mae": eval_result.nonzero_base_prev_mae,
             "nonzero_base_4w_mae": eval_result.nonzero_base_4w_mae,
         },
-        "dated_prediction_2026_08_17": {
+        "dated_prediction": {
             "target_week_start": dated_result.target_week_start,
             "snapshot_cutoff": dated_result.snapshot_cutoff,
             "total_predicted_interactions": dated_result.total_predicted_interactions,
             "city_predictions": dated_result.city_predictions,
         },
     }
-
-    with open(ARTIFACT_PATH, "w", encoding="utf-8") as f:
-        json.dump(artifact, f, indent=2)
+    ARTIFACT_PATH.write_text(json.dumps(artifact, indent=2), encoding="utf-8")
 
 
 def load_model_artifact() -> Optional[Dict[str, Any]]:
-    """Load model artifact from models/poisson_model_artifact.json if it exists."""
+    """Load model artifact from models/poisson_model_artifact.json if valid."""
     if not ARTIFACT_PATH.exists():
         return None
     try:
-        with open(ARTIFACT_PATH, "r", encoding="utf-8") as f:
-            return json.load(f)
+        data = json.loads(ARTIFACT_PATH.read_text(encoding="utf-8"))
+        if "dated_prediction" not in data or data.get("metadata", {}).get("source") != "SmartTrip (1).zip":
+            return None
+        return data
     except Exception:
         return None

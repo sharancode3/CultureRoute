@@ -41,7 +41,11 @@ from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 from scipy.stats import beta
 
-from cultureroute.study_data import open_study_databases, _scoped_selected_sql
+from cultureroute.study_data import (
+    _scoped_selected_sql,
+    load_karnataka_table,
+    open_study_database,
+)
 from cultureroute.study_db import (
     open_study_cache,
     load_study_catalog,
@@ -114,7 +118,7 @@ class TableProfileResult:
 @lru_cache(maxsize=64)
 def compute_methodology_comparison(strict_active_only: bool = False) -> MethodologyComparisonResult:
     """Compare EDA (proportion), Classical (Wilson CI), and Bayesian (Beta-Binomial) on owner cohort."""
-    with open_study_databases() as (smart, _):
+    with open_study_database() as smart:
         if strict_active_only:
             sql = """
                 SELECT t.trip_id, t.owner_user_id, t.start_date,
@@ -423,73 +427,51 @@ long_restored = pivot_wide.reset_index().melt(
     return pivot_df, df, snippet
 
 
-def transform_user_interactions(
+def transform_karnataka_interactions(
     interaction_types: Optional[List[str]] = None,
     cultural_only: bool = False,
-    group_by_dimension: str = "interaction_type"
+    group_by_dimension: str = "interaction_type",
 ) -> Tuple[pd.DataFrame, Dict[str, Any], str]:
-    """Demonstrate WanderMatch interaction telemetry join and aggregation."""
-    with open_study_cache() as conn:
-        raw_total = int(conn.execute("SELECT count(*) FROM user_interactions").fetchone()[0])
-        sql = """
-            SELECT u.interaction_id, u.user_id, u.entity_type, u.entity_id as poi_id,
-                   u.interaction_type, u.occurred_at,
-                   a.name as attraction_name, a.poi_category, c.name as city_name,
-                   CASE WHEN a.poi_category IN ('heritage', 'museum', 'religious', 'food') THEN 1 ELSE 0 END as is_cultural
-            FROM user_interactions u
-            LEFT JOIN activities_poi a ON u.entity_type = 'poi' AND u.entity_id = a.poi_id
-            LEFT JOIN cities c ON a.city_id = c.city_id
-        """
-        df = pd.read_sql_query(sql, conn)
+    """Demonstrate Karnataka interaction telemetry grouping and aggregation."""
+    df = load_karnataka_table("karnataka_user_interactions.csv").copy()
+    raw_total = len(df)
+    df["is_cultural"] = df["poi_category"].isin(CULTURAL_CATEGORIES).astype(int)
 
-    df_matched = df[df["city_name"].notna()].copy()
-    matched_count = len(df_matched)
-    unmatched_count = raw_total - matched_count
-
+    filtered = df.copy()
     if interaction_types:
-        df_matched = df_matched[df_matched["interaction_type"].isin(interaction_types)]
-
+        filtered = filtered[filtered["interaction_type"].isin(interaction_types)]
     if cultural_only:
-        df_matched = df_matched[df_matched["is_cultural"] == 1]
+        filtered = filtered[filtered["is_cultural"] == 1]
 
     if group_by_dimension in ["interaction_type", "poi_category", "city_name"]:
-        grp = df_matched.groupby(group_by_dimension).agg(
-            total_interactions=("interaction_id", "count"),
-            distinct_users=("user_id", "nunique"),
-            distinct_pois=("poi_id", "nunique"),
-            cultural_events=("is_cultural", "sum")
-        ).reset_index().sort_values("total_interactions", ascending=False)
+        grp = (
+            filtered.groupby(group_by_dimension)
+            .agg(
+                total_interactions=("interaction_id", "count"),
+                distinct_users=("user_id", "nunique"),
+                distinct_pois=("entity_id", "nunique"),
+                cultural_events=("is_cultural", "sum"),
+            )
+            .reset_index()
+            .sort_values("total_interactions", ascending=False)
+        )
         grp["cultural_share_pct"] = (grp["cultural_events"] / grp["total_interactions"] * 100).round(1)
     else:
-        grp = df_matched
+        grp = filtered
 
     metrics = {
         "raw_total": raw_total,
-        "matched_count": matched_count,
-        "unmatched_count": unmatched_count,
-        "filtered_count": len(df_matched),
-        "cultural_count": int(df_matched["is_cultural"].sum()),
+        "filtered_count": len(filtered),
+        "cultural_count": int(filtered["is_cultural"].sum()),
     }
-
     snippet = (
-        "# Reproducible WanderMatch Interaction Transformation\n"
-        "import pandas as pd\nimport sqlite3\n\n"
-        "conn = sqlite3.connect('data/study_cache.db')\n"
-        "query = '''\n"
-        "    SELECT u.interaction_id, u.user_id, u.interaction_type, u.occurred_at,\n"
-        "           a.name as attraction_name, a.poi_category, c.name as city_name,\n"
-        "           CASE WHEN a.poi_category IN ('heritage', 'museum', 'religious', 'food') THEN 1 ELSE 0 END as is_cultural\n"
-        "    FROM user_interactions u\n"
-        "    JOIN activities_poi a ON u.entity_type = 'poi' AND u.entity_id = a.poi_id\n"
-        "    JOIN cities c ON a.city_id = c.city_id\n"
-        "    WHERE c.country_code = 'IN'\n"
-        "'''\n"
-        "df_matched = pd.read_sql_query(query, conn)\n"
-        f"grouped = df_matched.groupby('{group_by_dimension}').agg(\n"
+        "import pandas as pd\n"
+        "df = pd.read_csv('karnataka_data/karnataka_user_interactions.csv')\n"
+        "df['is_cultural'] = df['poi_category'].isin(['heritage','museum','religious','food']).astype(int)\n"
+        f"grouped = df.groupby('{group_by_dimension}').agg(\n"
         "    total_interactions=('interaction_id', 'count'),\n"
         "    distinct_users=('user_id', 'nunique'),\n"
-        "    distinct_pois=('poi_id', 'nunique'),\n"
-        "    cultural_events=('is_cultural', 'sum')\n"
+        "    cultural_events=('is_cultural', 'sum'),\n"
         ").reset_index()\n"
     )
     return grp, metrics, snippet
@@ -497,16 +479,12 @@ def transform_user_interactions(
 
 @lru_cache(maxsize=64)
 def compute_canonical_saved_planned_merge() -> CanonicalMergeResult:
-    """Compute the audited full outer merge between saved POIs and planned POIs."""
-    with open_study_databases() as (smart, _):
-        interaction_where = (
-            "FROM wm.user_interactions u "
-            "JOIN activities_poi a ON u.entity_type='poi' AND u.entity_id=a.poi_id "
-            "JOIN cities c ON c.city_id=a.city_id WHERE c.country_code='IN'"
-        )
-        saved_rows = smart.execute(
-            f"SELECT DISTINCT u.entity_id as poi_id, a.name, a.poi_category, c.name as city_name "
-            f"{interaction_where} AND u.interaction_type='save' ORDER BY a.poi_id ASC"
+    """Compute audited outer merge between SmartTrip Indian catalog POIs and planned stops."""
+    with open_study_database() as smart:
+        catalog_rows = smart.execute(
+            "SELECT a.poi_id, a.name, a.poi_category, c.name as city_name "
+            "FROM activities_poi a JOIN cities c USING(city_id) "
+            "WHERE c.country_code='IN' ORDER BY a.poi_id ASC"
         ).fetchall()
 
         planned_rows = smart.execute(
@@ -514,44 +492,40 @@ def compute_canonical_saved_planned_merge() -> CanonicalMergeResult:
             + " ORDER BY ii.entity_id ASC"
         ).fetchall()
 
-    df_saved = pd.DataFrame([dict(r) for r in saved_rows])
+    df_cat = pd.DataFrame([dict(r) for r in catalog_rows])
     df_planned = pd.DataFrame([dict(r) for r in planned_rows])
-
-    df_saved["in_saved"] = True
+    df_cat["in_catalog"] = True
     df_planned["in_planned"] = True
 
-    # Outer join on poi_id
     df_merged = pd.merge(
-        df_saved,
+        df_cat,
         df_planned,
         on="poi_id",
         how="outer",
-        suffixes=("_saved", "_planned")
+        suffixes=("_catalog", "_planned"),
     )
-
-    df_merged["in_saved"] = df_merged["in_saved"].fillna(False)
+    df_merged["in_catalog"] = df_merged["in_catalog"].fillna(False)
     df_merged["in_planned"] = df_merged["in_planned"].fillna(False)
-
     df_merged["membership"] = df_merged.apply(
-        lambda row: "Both (Inner)" if row["in_saved"] and row["in_planned"]
-        else ("Saved Only" if row["in_saved"] else "Planned Only"),
-        axis=1
+        lambda row: "Both (Scheduled in Trips)" if row["in_catalog"] and row["in_planned"]
+        else ("Catalog Only (Unscheduled)" if row["in_catalog"] else "Planned Only"),
+        axis=1,
     )
 
-    both_cnt = int(sum((df_merged["in_saved"] == True) & (df_merged["in_planned"] == True)))
-    saved_only_cnt = int(sum((df_merged["in_saved"] == True) & (df_merged["in_planned"] == False)))
-    planned_only_cnt = int(sum((df_merged["in_saved"] == False) & (df_merged["in_planned"] == True)))
+    both_cnt = int(((df_merged["in_catalog"]) & (df_merged["in_planned"])).sum())
+    cat_only_cnt = int(((df_merged["in_catalog"]) & (~df_merged["in_planned"])).sum())
+    plan_only_cnt = int(((~df_merged["in_catalog"]) & (df_merged["in_planned"])).sum())
 
     return CanonicalMergeResult(
-        saved_count=len(df_saved),
+        saved_count=len(df_cat),
         planned_count=len(df_planned),
         inner_count=both_cnt,
-        left_count=len(df_saved),
+        left_count=len(df_cat),
         full_outer_count=len(df_merged),
         both_count=both_cnt,
-        saved_only_count=saved_only_cnt,
-        planned_only_count=planned_only_cnt,
-        merged_df=df_merged
+        saved_only_count=cat_only_cnt,
+        planned_only_count=plan_only_cnt,
+        merged_df=df_merged,
     )
 
 
@@ -589,6 +563,44 @@ class ReadOnlySQLSandbox:
         if action_code in self.DISALLOWED_ACTIONS:
             return sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_OK
+
+    def execute_dataframe_query(
+        self, query: str, df: pd.DataFrame, table_name: str = "data"
+    ) -> SQLQueryResult:
+        """Execute a read-only SQL query against an in-memory DataFrame registered as `table_name`."""
+        t0 = time.perf_counter()
+        clean_query = query.strip()
+        if len(clean_query) > self.MAX_QUERY_LENGTH:
+            return SQLQueryResult(False, [], [], 0, False, f"Query exceeds {self.MAX_QUERY_LENGTH} characters.")
+        if clean_query.endswith(";"):
+            clean_query = clean_query[:-1].strip()
+        if ";" in clean_query:
+            return SQLQueryResult(False, [], [], 0, False, "Multiple statements are rejected for security.")
+        upper_q = clean_query.upper()
+        for forbidden in ["ATTACH", "DETACH", "DROP", "ALTER", "INSERT", "UPDATE", "DELETE", "PRAGMA"]:
+            if re.search(r"\b" + forbidden + r"\b", upper_q):
+                return SQLQueryResult(False, [], [], 0, False, f"Disallowed SQL keyword: '{forbidden}'")
+
+        conn = sqlite3.connect(":memory:")
+        try:
+            df.to_sql(table_name, conn, index=False, if_exists="replace")
+            conn.set_authorizer(self._authorizer_callback)
+            step_count = [0]
+            conn.set_progress_handler(
+                lambda: 1 if (step_count.__setitem__(0, step_count[0] + 1) or step_count[0] > self.MAX_VM_STEPS) else 0,
+                1000,
+            )
+            cur = conn.cursor()
+            cur.execute(clean_query)
+            cols = [d[0] for d in cur.description] if cur.description else []
+            raw = cur.fetchmany(self.MAX_ROWS_RETURNED + 1)
+            trunc = len(raw) > self.MAX_ROWS_RETURNED
+            rows = [list(r) for r in raw[:self.MAX_ROWS_RETURNED]]
+            return SQLQueryResult(True, cols, rows, len(rows), trunc, execution_time_ms=round((time.perf_counter() - t0) * 1000.0, 2))
+        except Exception as e:
+            return SQLQueryResult(False, [], [], 0, False, f"SQL Error: {e}")
+        finally:
+            conn.close()
 
     def execute_query(self, query: str) -> SQLQueryResult:
         """Execute a single read-only SQL query inside the secured sandbox."""
@@ -765,21 +777,21 @@ def get_syllabus_reference_units() -> List[Dict[str, Any]]:
             "topic": "Deduplication, Discretization, and Canonical Merge",
             "purpose": "Demonstrate robust schema normalization, price binning with separate free tiers, and exact full outer join set partitions.",
             "formula_syntax": "Price Tier = cut(entry_cost, bins=[-inf, 0, 100, 500, inf], labels=['Free', 'Budget', 'Moderate', 'Premium'])\nOuter Join Partition: |A union B| = |A| + |B| - |A intersect B|",
-            "prerequisites": "363 saved distinct POIs from WanderMatch telemetry, 655 planned distinct POIs from SmartTrip itinerary items.",
-            "study_example": "Set partition: 352 Inner (Both), 11 Saved Only, 303 Planned Only => 666 Full Outer Join distinct attractions.",
-            "interpretation": "Raw many-to-many joins inflate row counts; distinct key deduplication before merging guarantees audited set conservation.",
+            "prerequisites": "675 Indian catalog POIs and 655 scheduled POIs from SmartTrip itinerary items.",
+            "study_example": "Set partition: 655 Inner (Scheduled), 20 Catalog Only (Unscheduled) => 675 total catalog POIs.",
+            "interpretation": "Distinct key deduplication before merging guarantees audited set conservation without row inflation.",
             "preset_query": "SELECT poi_category, count(*) as count, round(avg(entry_cost), 2) as avg_price FROM activities_poi GROUP BY poi_category"
         },
         {
             "unit": "Unit 3",
             "title": "Statistics & Time Series",
-            "topic": "Measures of Dispersion, Continuous Weekly Indexing & Forecasting",
-            "purpose": "Construct continuous calendar-indexed weekly time series and evaluate one-step out-of-sample forecasting baselines.",
-            "formula_syntax": "IQR = Q3 - Q1\nMAE = (1/N) * sum(|y_t - y_hat_t|)\nModel 1 (Last-Week): y_hat_t = y_{t-1}\nModel 2 (4-Week Mean): y_hat_t = (1/4) * sum_{i=1}^4 y_{t-i}",
-            "prerequisites": "57 continuous Monday–Sunday weeks across study interactions, evaluated on last 12 complete target weeks.",
-            "study_example": "Model 1 MAE = 3.42, Model 2 MAE = 3.88. Next-week dated forecast: 2026-08-17 (Model 1 = 44.0, Model 2 = 39.25).",
+            "topic": "Dispersion, Skewness/Kurtosis, Weekly Indexing & Forecasting",
+            "purpose": "Measure central tendency, dispersion, skewness/kurtosis, and evaluate continuous weekly time series models.",
+            "formula_syntax": "IQR = Q3 - Q1 | Skewness = E[(X-mu)^3]/sigma^3 | Excess Kurtosis = E[(X-mu)^4]/sigma^4 - 3\nMAE = (1/N) * sum(|y_t - y_hat_t|)",
+            "prerequisites": "Weekly confirmed cultural itinerary stops in SmartTrip (`trips.created_at`) and Karnataka attractions.",
+            "study_example": "Right-skewed entry_cost (skew > 1.9, leptokurtic) vs balanced duration; rolling 4-week trend smoothing.",
             "interpretation": "Weekly aggregation dampens daily noise; testing on an out-of-sample holdout prevents optimistic overfitting.",
-            "preset_query": "SELECT strftime('%Y-%W', occurred_at) as week, count(*) as interactions FROM user_interactions GROUP BY week ORDER BY week LIMIT 10"
+            "preset_query": "SELECT strftime('%Y-%W', created_at) as week, count(*) as trips_count FROM trips WHERE status <> 'cancelled' GROUP BY week ORDER BY week LIMIT 10"
         },
         {
             "unit": "Unit 4",

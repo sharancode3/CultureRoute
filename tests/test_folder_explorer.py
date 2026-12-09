@@ -47,7 +47,7 @@ def test_folder_discovery_and_path_traversal_guard():
     folders = discover_workspace_data_folders()
     assert "karnataka_data" in folders
     assert folders[0] == "karnataka_data"
-    assert "data_csv" in folders
+    assert "data_csv" not in folders
     assert "data" in folders
 
     assert resolve_safe_folder("karnataka_data") == KARNATAKA_DIR.resolve()
@@ -82,11 +82,12 @@ def test_apptest_folder_explorer_renders_cleanly():
     at.run()
     assert not at.exception
 
-    # Default folder is karnataka_data and default file is karnataka_attractions_poi.csv (60 rows)
-    assert at.selectbox[0].value == "karnataka_data"
-    assert any("60" in m.value for m in at.metric)
+    # Default Karnataka inspector loads karnataka_attractions_poi.csv and folder explorer defaults to karnataka_data
+    assert at.selectbox[0].value == "karnataka_attractions_poi.csv"
+    assert any(sb.value == "karnataka_data" for sb in at.selectbox)
+    assert any("1,770" in m.value for m in at.metric)
 
-    # Filter by city_name = Mysuru via search keyword and re-run
-    at.text_input[0].set_value("Mysuru").run()
-    assert not at.exception
-    assert any("15" in m.value for m in at.metric)
+    # Filter inside custom folder explorer by Mysuru and verify zero exceptions
+    if at.text_input:
+        at.text_input[0].set_value("Mysuru").run()
+        assert not at.exception

@@ -19,10 +19,149 @@ from __future__ import annotations
 import base64
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote
 import plotly.io as pio
 import streamlit as st
+import streamlit.components.v1 as components
 
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "site" / "dist" / "assets"
+
+SECTION_ICONS: dict[str, str] = {
+    "overview": (
+        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
+        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
+        '<polyline points="9 22 9 12 15 12 15 22"/>'
+        '</svg>'
+    ),
+    "discover": (
+        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
+        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<circle cx="12" cy="12" r="10"/>'
+        '<polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>'
+        '</svg>'
+    ),
+    "planner": (
+        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
+        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<circle cx="6" cy="19" r="3"/>'
+        '<circle cx="18" cy="5" r="3"/>'
+        '<path d="M12 19h4.5a3.5 3.5 0 0 0 0-7h-9a3.5 3.5 0 0 1 0-7H12"/>'
+        '</svg>'
+    ),
+    "compare": (
+        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
+        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<line x1="18" y1="20" x2="18" y2="10"/>'
+        '<line x1="12" y1="20" x2="12" y2="4"/>'
+        '<line x1="6" y1="20" x2="6" y2="14"/>'
+        '<path d="M2 20h20"/>'
+        '</svg>'
+    ),
+    "datasets": (
+        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
+        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<ellipse cx="12" cy="5" rx="9" ry="3"/>'
+        '<path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/>'
+        '<path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>'
+        '</svg>'
+    ),
+    "insights": (
+        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
+        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/>'
+        '<polyline points="17 6 23 6 23 12"/>'
+        '</svg>'
+    ),
+    "devlab": (
+        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
+        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<path d="M10 2v7.31L4.1 20.1A2 2 0 0 0 5.8 23h12.4a2 2 0 0 0 1.7-2.9L14 9.31V2"/>'
+        '<line x1="8.5" y1="2" x2="15.5" y2="2"/>'
+        '<line x1="6.8" y1="15" x2="17.2" y2="15"/>'
+        '</svg>'
+    ),
+    "model": (
+        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
+        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<circle cx="12" cy="12" r="10"/>'
+        '<circle cx="12" cy="12" r="6"/>'
+        '<circle cx="12" cy="12" r="2"/>'
+        '</svg>'
+    ),
+    "settings": (
+        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
+        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<line x1="4" y1="21" x2="4" y2="14"/>'
+        '<line x1="4" y1="10" x2="4" y2="3"/>'
+        '<line x1="12" y1="21" x2="12" y2="12"/>'
+        '<line x1="12" y1="8" x2="12" y2="3"/>'
+        '<line x1="20" y1="21" x2="20" y2="16"/>'
+        '<line x1="20" y1="12" x2="20" y2="3"/>'
+        '<line x1="1" y1="14" x2="7" y2="14"/>'
+        '<line x1="9" y1="8" x2="15" y2="8"/>'
+        '<line x1="17" y1="16" x2="23" y2="16"/>'
+        '</svg>'
+    ),
+    "information": (
+        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
+        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>'
+        '<path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>'
+        '<line x1="9" y1="7" x2="15" y2="7"/>'
+        '<line x1="9" y1="11" x2="15" y2="11"/>'
+        '</svg>'
+    ),
+}
+
+RAIL_TOGGLE_ICONS: dict[str, str] = {
+    "collapse": (
+        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
+        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<rect x="3" y="3" width="18" height="18" rx="2"/>'
+        '<line x1="9" y1="3" x2="9" y2="21"/>'
+        '<polyline points="15 9 12 12 15 15"/>'
+        '</svg>'
+    ),
+    "expand": (
+        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
+        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<rect x="3" y="3" width="18" height="18" rx="2"/>'
+        '<line x1="9" y1="3" x2="9" y2="21"/>'
+        '<polyline points="13 9 16 12 13 15"/>'
+        '</svg>'
+    ),
+}
+
+
+def _svg_mask_uri(svg_markup: str) -> str:
+    """Convert inline SVG markup into a URL-encoded CSS mask data URI."""
+    clean = svg_markup.replace('stroke="currentColor"', 'stroke="#000000"')
+    if 'xmlns=' not in clean:
+        clean = clean.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ', 1)
+    return f'url("data:image/svg+xml,{quote(clean)}")'
+
+
+def _build_sidebar_svg_css(is_rail: bool) -> str:
+    """Generate unified SVG mask-image CSS rules for every sidebar route and rail toggle."""
+    toggle_svg = RAIL_TOGGLE_ICONS["expand"] if is_rail else RAIL_TOGGLE_ICONS["collapse"]
+    rules = [
+        "[data-testid='stSidebar'] [class*='st-key-nav_btn_'] button::before,"
+        "[data-testid='stSidebar'] .st-key-btn_sidebar_rail_toggle button::before {"
+        "content: ''; display: inline-block; flex-shrink: 0; width: 18px; height: 18px;"
+        "background-color: currentColor; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;"
+        "-webkit-mask-position: center; mask-position: center;"
+        "-webkit-mask-size: 18px 18px; mask-size: 18px 18px; }",
+        f"[data-testid='stSidebar'] .st-key-btn_sidebar_rail_toggle button::before {{"
+        f"-webkit-mask-image: {_svg_mask_uri(toggle_svg)}; mask-image: {_svg_mask_uri(toggle_svg)}; }}",
+    ]
+    for route_key, svg in SECTION_ICONS.items():
+        mask_uri = _svg_mask_uri(svg)
+        rules.append(
+            f"[data-testid='stSidebar'] .st-key-nav_btn_{route_key} button::before {{"
+            f"-webkit-mask-image: {mask_uri}; mask-image: {mask_uri}; }}"
+        )
+    return "\n    ".join(rules)
 
 
 @lru_cache(maxsize=1)
@@ -56,31 +195,41 @@ def configure_editorial_plotly_theme() -> None:
 
 
 def apply_editorial_chart_theme(fig):
-    """Explicitly enforce warm-paper light font/hover/axis colors on any Plotly figure."""
+    """Explicitly enforce warm-paper or high-contrast compact Plotly theme per Settings."""
+    is_hc = st.session_state.get("chart_default_mode") == "High-Contrast Compact"
+    ink_col = "#111111" if is_hc else "#292925"
+    muted_col = "#292925" if is_hc else "#5c5852"
+    grid_col = "#d5cebf" if is_hc else "#ede8dc"
+    line_col = "#292925" if is_hc else "#b6afa3"
     bg_updates = {}
-    if getattr(fig.layout, "paper_bgcolor", None) is None:
-        bg_updates["paper_bgcolor"] = "#f7f3e9"
+    if getattr(fig.layout, "paper_bgcolor", None) is None or is_hc:
+        bg_updates["paper_bgcolor"] = "#ffffff" if is_hc else "#f7f3e9"
     if getattr(fig.layout, "plot_bgcolor", None) is None:
         bg_updates["plot_bgcolor"] = "#ffffff"
+    if is_hc:
+        cur_h = getattr(fig.layout, "height", None)
+        if isinstance(cur_h, (int, float)) and cur_h > 300:
+            bg_updates["height"] = 300
     fig.update_layout(
-        font=dict(color="#292925", family="Trebuchet MS, Segoe UI, sans-serif"),
-        title_font=dict(color="#292925", size=14),
-        hoverlabel=dict(bgcolor="#ffffff", bordercolor="#b6afa3", font=dict(color="#292925")),
-        legend=dict(font=dict(color="#292925")),
+        autosize=True,
+        font=dict(color=ink_col, family="Trebuchet MS, Segoe UI, sans-serif"),
+        title_font=dict(color=ink_col, size=14),
+        hoverlabel=dict(bgcolor="#ffffff", bordercolor=line_col, font=dict(color=ink_col)),
+        legend=dict(font=dict(color=ink_col)),
         **bg_updates,
     )
     fig.update_xaxes(
-        tickfont=dict(color="#5c5852"),
-        title_font=dict(color="#292925"),
-        gridcolor="#ede8dc",
-        linecolor="#b6afa3",
+        tickfont=dict(color=muted_col),
+        title_font=dict(color=ink_col),
+        gridcolor=grid_col,
+        linecolor=line_col,
         automargin=True,
     )
     fig.update_yaxes(
-        tickfont=dict(color="#5c5852"),
-        title_font=dict(color="#292925"),
-        gridcolor="#ede8dc",
-        linecolor="#b6afa3",
+        tickfont=dict(color=muted_col),
+        title_font=dict(color=ink_col),
+        gridcolor=grid_col,
+        linecolor=line_col,
         automargin=True,
     )
     return fig
@@ -108,10 +257,56 @@ def inject_editorial_css() -> None:
     """Inject global editorial stylesheet matching site/dist prototype into Streamlit."""
     configure_editorial_plotly_theme()
     is_reduced = st.session_state.get("motion_preference") == "Reduced Motion (Accessibility)"
-    st.markdown(_build_editorial_css(is_reduced), unsafe_allow_html=True)
+    is_rail = bool(st.session_state.get("sidebar_rail_mode", False))
+    st.markdown(_build_editorial_css(is_reduced, is_rail=is_rail), unsafe_allow_html=True)
 
 
-def _build_editorial_css(is_reduced: bool) -> str:
+def _build_editorial_css(is_reduced: bool, is_rail: bool = False) -> str:
+    sidebar_svg_css = _build_sidebar_svg_css(is_rail)
+    desktop_sidebar_width = "72px" if is_rail else "clamp(208px, 16vw, 248px)"
+    rail_desktop_only_css = (
+        """
+        [data-testid="stSidebar"] .cr-brand-full,
+        [data-testid="stSidebar"] .cr-brand-subtitle,
+        [data-testid="stSidebar"] .cr-nav-group-title,
+        [data-testid="stSidebar"] .sticky {
+            display: none !important;
+        }
+        [data-testid="stSidebar"] .cr-brand-mini {
+            display: inline-block !important;
+            font-family: var(--display) !important;
+            font-size: 1.1rem !important;
+            font-weight: 700 !important;
+            line-height: 1.25 !important;
+            margin-bottom: 4px !important;
+            color: var(--red) !important;
+        }
+        /* Keep button text visually hidden for rail while preserving accessible name & tooltip */
+        [data-testid="stSidebar"] [class*="st-key-nav_btn_"] button [data-testid="stMarkdownContainer"],
+        [data-testid="stSidebar"] [class*="st-key-nav_btn_"] button p,
+        [data-testid="stSidebar"] .st-key-btn_sidebar_rail_toggle button [data-testid="stMarkdownContainer"],
+        [data-testid="stSidebar"] .st-key-btn_sidebar_rail_toggle button p {
+            position: absolute !important;
+            width: 1px !important;
+            height: 1px !important;
+            padding: 0 !important;
+            margin: -1px !important;
+            overflow: hidden !important;
+            clip: rect(0, 0, 0, 0) !important;
+            white-space: nowrap !important;
+            border: 0 !important;
+        }
+        [data-testid="stSidebar"] [class*="st-key-nav_btn_"] button,
+        [data-testid="stSidebar"] .st-key-btn_sidebar_rail_toggle button {
+            justify-content: center !important;
+            padding: 6px !important;
+            gap: 0 !important;
+        }
+        """
+        if is_rail
+        else ""
+    )
+
     reduced_motion_css = """
     html {
         scroll-behavior: auto !important;
@@ -122,6 +317,8 @@ def _build_editorial_css(is_reduced: bool) -> str:
     }
     .cr-nav-link:hover,
     .cr-nav-link.is-active,
+    [data-testid="stSidebar"] .stButton button[kind="secondary"]:hover,
+    [data-testid="stSidebar"] .stButton button[data-testid="stBaseButton-secondary"]:hover,
     .hero-photo:hover,
     .hero-photo:hover img,
     .place-card:hover .place-art,
@@ -138,24 +335,44 @@ def _build_editorial_css(is_reduced: bool) -> str:
 
     css = f"""
 <style>
-    /* CSS Design Tokens matching prototype */
+    /* Consolidated Design Tokens (Canvas, Ink, Accent, Line, Card, Spacing, Type, Focus, Motion) */
     :root {{
         color-scheme: light !important;
         --paper: #f7f3e9;
-        --ink: #292925;
-        --red: #982b32;
-        --oxblood: #982b32;
-        --muted: #5c5852;
-        --muted-ink: #5c5852;
-        --line: #b6afa3;
-        --border-line: #b6afa3;
-        --yellow: #eee3a6;
-        --pale-yellow: #eee3a6;
-        --blue: #365376;
-        --quiet-blue: #365376;
         --panel: #eee9dd;
-        --panel-bg: #eee9dd;
+        --surface-sidebar: #f0ebe0;
+        --surface-input: #fffdfa;
         --card-white: #ffffff;
+        --ink: #292925;
+        --muted: #5c5852;
+        --red: #982b32;
+        --blue: #365376;
+        --yellow: #eee3a6;
+        --line: #b6afa3;
+        --grid-line: #ede8dc;
+        /* Compatibility aliases */
+        --oxblood: var(--red);
+        --muted-ink: var(--muted);
+        --border-line: var(--line);
+        --pale-yellow: var(--yellow);
+        --quiet-blue: var(--blue);
+        --panel-bg: var(--panel);
+        /* Spacing, Card, Focus & Transition Tokens */
+        --space-xs: 4px;
+        --space-sm: 8px;
+        --space-md: 16px;
+        --space-lg: 24px;
+        --space-xl: 36px;
+        --radius-none: 0px;
+        --radius-sm: 4px;
+        --radius-pill: 20px;
+        --card-border: 1.5px solid var(--line);
+        --shadow-card: 4px 4px 0 rgba(41, 41, 37, 0.08);
+        --shadow-press: 2px 2px 0 var(--red);
+        --focus-ring: 3px solid var(--blue);
+        --focus-offset: 2px;
+        --transition-fast: 0.16s ease;
+        --transition-base: 0.2s ease;
         --display: "Segoe Print", "Comic Sans MS", "Trebuchet MS", cursive;
         --body: "Trebuchet MS", "Segoe UI", sans-serif;
     }}
@@ -164,6 +381,7 @@ def _build_editorial_css(is_reduced: bool) -> str:
     html {{
         scroll-behavior: smooth;
         color-scheme: light !important;
+        overflow-x: clip !important;
     }}
     body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {{
         background-color: var(--paper) !important;
@@ -172,6 +390,8 @@ def _build_editorial_css(is_reduced: bool) -> str:
         font-size: 16px;
         line-height: 1.55;
         color-scheme: light !important;
+        max-width: 100% !important;
+        overflow-x: clip !important;
     }}
 
     /* Hide Deploy button and Streamlit menu clutter while preserving sidebar collapse and expand buttons */
@@ -195,6 +415,19 @@ def _build_editorial_css(is_reduced: bool) -> str:
         min-height: 0 !important;
     }}
 
+    /* Hide 1px accessibility listener iframe visually without display:none (so Chromium executes srcdoc JS) */
+    .stElementContainer:has(iframe[height="1"]),
+    div.element-container:has(iframe[height="1"]) {{
+        height: 0 !important;
+        min-height: 0 !important;
+        overflow: hidden !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border: 0 !important;
+    }}
+
     header[data-testid="stHeader"],
     [data-testid="stHeader"] {{
         background: transparent !important;
@@ -204,82 +437,101 @@ def _build_editorial_css(is_reduced: bool) -> str:
     }}
 
     /* =========================================================================
-       SIDEBAR THEME & CONTROLS: COLLAPSIBLE MINI-RAIL & EXPANDED VIEWS
+       SIDEBAR THEME & CONTROLS: UNIFIED DESKTOP RAIL + MOBILE ACCESSIBLE DRAWER
        ========================================================================= */
 
-    /* Completely eliminate sidebar scrolling and hide scrollbars */
     [data-testid="stSidebar"],
-    section[data-testid="stSidebar"],
-    [data-testid="stSidebarContent"],
-    [data-testid="stSidebarUserContent"] {{
+    section[data-testid="stSidebar"] {{
+        background-color: var(--surface-sidebar) !important;
+        border-right: var(--card-border) !important;
+        box-shadow: 2px 0 12px rgba(41, 41, 37, 0.06) !important;
         overflow: hidden !important;
-        overflow-y: hidden !important;
+    }}
+
+    [data-testid="stSidebarContent"] {{
+        overflow-x: hidden !important;
+        overflow-y: auto !important;
         scrollbar-width: none !important;
         -ms-overflow-style: none !important;
     }}
-
-    [data-testid="stSidebarContent"]::-webkit-scrollbar,
-    [data-testid="stSidebarUserContent"]::-webkit-scrollbar,
-    section[data-testid="stSidebar"]::-webkit-scrollbar {{
+    [data-testid="stSidebarContent"]::-webkit-scrollbar {{
         display: none !important;
         width: 0 !important;
         height: 0 !important;
     }}
 
-    /* Eliminate Streamlit's default 96px bottom padding on sidebar */
     [data-testid="stSidebarUserContent"] {{
-        padding-bottom: 8px !important;
+        overflow: visible !important;
+        padding-bottom: 4px !important;
         padding-top: 0 !important;
     }}
 
-    /* Hide empty logo spacer & shrink header to prevent height waste */
     [data-testid="stLogoSpacer"] {{
         display: none !important;
     }}
     [data-testid="stSidebarHeader"] {{
-        padding: 4px 10px 0 !important;
+        padding: 2px 10px 0 !important;
         min-height: 0 !important;
-        height: 24px !important;
-        margin-bottom: 2px !important;
+        height: 12px !important;
+        margin-bottom: 0 !important;
     }}
 
-    /* Expanded Sidebar: 260px width with rich branding and full navigation */
-    [data-testid="stSidebar"],
-    section[data-testid="stSidebar"] {{
-        background-color: #f0ebe0 !important;
-        border-right: 1.5px solid var(--line) !important;
-        box-shadow: 2px 0 12px rgba(41, 41, 37, 0.06) !important;
-        width: 260px !important;
-        min-width: 260px !important;
-        max-width: 260px !important;
-        position: relative !important;
-        transform: none !important;
-        transition: width 0.22s cubic-bezier(0.16, 1, 0.3, 1), min-width 0.22s cubic-bezier(0.16, 1, 0.3, 1), max-width 0.22s cubic-bezier(0.16, 1, 0.3, 1) !important;
+    @media (min-width: 768px) {{
+        [data-testid="stSidebar"],
+        section[data-testid="stSidebar"] {{
+            width: {desktop_sidebar_width} !important;
+            min-width: {desktop_sidebar_width} !important;
+            max-width: {desktop_sidebar_width} !important;
+            transform: none !important;
+            margin-left: 0 !important;
+            visibility: visible !important;
+            display: flex !important;
+            transition: width var(--transition-fast), min-width var(--transition-fast), max-width var(--transition-fast) !important;
+        }}
+        /* Desktop uses unified btn_sidebar_rail_toggle; hide native collapse/expand arrows so only one toggle exists */
+        [data-testid="stSidebarCollapseButton"],
+        [data-testid="stExpandSidebarButton"],
+        button[data-testid="stExpandSidebarButton"] {{
+            display: none !important;
+        }}
+        {rail_desktop_only_css}
     }}
 
-    /* Collapsed Sidebar: slim 68px icon rail keeping SVGs visible & interactive */
-    [data-testid="stSidebar"][data-collapsed="true"],
-    section[data-testid="stSidebar"][data-collapsed="true"] {{
-        width: 68px !important;
-        min-width: 68px !important;
-        max-width: 68px !important;
-        transform: none !important;
-        margin-left: 0 !important;
-        overflow-x: hidden !important;
-        background-color: #f0ebe0 !important;
-        border-right: 1.5px solid var(--line) !important;
-        box-shadow: 2px 0 8px rgba(41, 41, 37, 0.06) !important;
+    @media (max-width: 767.98px) {{
+        [data-testid="stSidebar"],
+        section[data-testid="stSidebar"] {{
+            transition: none !important;
+            max-width: min(280px, 84vw) !important;
+        }}
+        [data-testid="stSidebar"][aria-expanded="true"],
+        section[data-testid="stSidebar"][aria-expanded="true"],
+        section[data-testid="stSidebar"]:has([data-testid="stSidebarCollapseButton"]) {{
+            width: min(280px, 84vw) !important;
+            min-width: min(280px, 84vw) !important;
+            max-width: min(280px, 84vw) !important;
+        }}
+        [data-testid="stSidebarHeader"] {{
+            height: auto !important;
+            min-height: 44px !important;
+            padding: 8px 12px 4px !important;
+            margin-bottom: 4px !important;
+        }}
+        [data-testid="stSidebar"] .st-key-btn_sidebar_rail_toggle {{
+            display: none !important;
+        }}
+        [data-testid="stSidebar"] .stButton button p {{
+            white-space: nowrap !important;
+        }}
+        [data-testid="stExpandSidebarButton"],
+        button[data-testid="stExpandSidebarButton"],
+        [data-testid="stSidebarCollapseButton"] button {{
+            min-width: 36px !important;
+            min-height: 36px !important;
+        }}
     }}
 
-    [data-testid="stSidebar"][data-collapsed="true"] [data-testid="stSidebarContent"] {{
-        width: 68px !important;
-        min-width: 68px !important;
-        max-width: 68px !important;
-        padding: 14px 4px !important;
-        overflow-x: hidden !important;
-    }}
+    {sidebar_svg_css}
 
-    /* Rail mode elements visibility */
     .cr-brand-mini {{
         display: none;
     }}
@@ -287,184 +539,68 @@ def _build_editorial_css(is_reduced: bool) -> str:
         display: inline;
     }}
 
-    [data-testid="stSidebar"][data-collapsed="true"] .cr-brand-full,
-    [data-testid="stSidebar"][data-collapsed="true"] .cr-brand-subtitle,
-    [data-testid="stSidebar"][data-collapsed="true"] .cr-nav-group-title,
-    [data-testid="stSidebar"][data-collapsed="true"] .cr-nav-link span,
-    [data-testid="stSidebar"][data-collapsed="true"] .sticky {{
-        display: none !important;
-    }}
-
-    [data-testid="stSidebar"][data-collapsed="true"] .cr-brand-mini {{
-        display: inline-block !important;
-        font-family: var(--display) !important;
-        font-size: 1.15rem !important;
-        font-weight: 700 !important;
-        letter-spacing: -0.5px !important;
-        color: var(--red) !important;
-    }}
-
-    [data-testid="stSidebar"][data-collapsed="true"] .cr-sidebar-brand {{
-        padding: 4px 0 10px !important;
-        margin-bottom: 8px !important;
-        border-bottom: 1px solid var(--line) !important;
-        text-align: center !important;
-    }}
-
-    [data-testid="stSidebar"][data-collapsed="true"] .cr-nav-group {{
-        margin-bottom: 6px !important;
-    }}
-
-    [data-testid="stSidebar"][data-collapsed="true"] .cr-nav-link,
-    [data-testid="stSidebar"][data-collapsed="true"] a.cr-nav-link {{
-        width: 44px !important;
-        height: 44px !important;
-        margin: 4px auto !important;
-        padding: 0 !important;
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        border-radius: 8px !important;
-        transform: none !important;
-        border: 1px solid transparent !important;
-    }}
-
-    [data-testid="stSidebar"][data-collapsed="true"] .cr-nav-link svg,
-    [data-testid="stSidebar"][data-collapsed="true"] a.cr-nav-link svg {{
-        margin: 0 !important;
-        width: 20px !important;
-        height: 20px !important;
-        transform: none !important;
-    }}
-
-    [data-testid="stSidebar"][data-collapsed="true"] a.cr-nav-link.is-active,
-    [data-testid="stSidebar"][data-collapsed="true"] .cr-nav-link.is-active {{
-        background-color: var(--yellow) !important;
-        border: 1.5px solid var(--red) !important;
-        box-shadow: 0 2px 5px rgba(50, 43, 28, 0.15) !important;
-        transform: none !important;
-    }}
-
-    [data-testid="stSidebar"][data-collapsed="true"] a.cr-nav-link:hover,
-    [data-testid="stSidebar"][data-collapsed="true"] .cr-nav-link:hover {{
-        background-color: rgba(238, 227, 166, 0.6) !important;
-        border: 1px solid var(--red) !important;
-        transform: scale(1.05) !important;
-    }}
-
-    /* Floating Circular Collapse Button (in Expanded Mode) */
-    [data-testid="stSidebarCollapseButton"] {{
-        position: absolute !important;
-        right: -14px !important;
-        top: 26px !important;
-        z-index: 999999 !important;
-    }}
-    [data-testid="stSidebarCollapseButton"] button {{
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        width: 28px !important;
-        height: 28px !important;
-        min-width: 28px !important;
-        min-height: 28px !important;
-        border-radius: 50% !important;
-        background: var(--red) !important;
-        color: #ffffff !important;
-        border: 2px solid #ffffff !important;
-        box-shadow: 0 2px 6px rgba(41, 41, 37, 0.25) !important;
-        padding: 0 !important;
-        cursor: pointer !important;
-        transition: transform 0.15s ease, background-color 0.15s ease !important;
-    }}
-    [data-testid="stSidebarCollapseButton"] button:hover {{
-        background: #782228 !important;
-        transform: scale(1.1) !important;
-    }}
-    [data-testid="stSidebarCollapseButton"] button span {{
-        color: #ffffff !important;
-        font-size: 16px !important;
-    }}
-
-    /* Floating Circular Expand Button (in Collapsed Rail Mode) */
-    [data-testid="stSidebarCollapsedControl"] {{
-        display: block !important;
-        visibility: visible !important;
-        opacity: 1 !important;
-        position: fixed !important;
-        left: 54px !important;
-        top: 26px !important;
-        z-index: 999999 !important;
-        background: transparent !important;
-        border: none !important;
-        padding: 0 !important;
-    }}
+    /* Mobile drawer collapse/expand controls */
     [data-testid="stExpandSidebarButton"],
     button[data-testid="stExpandSidebarButton"] {{
-        position: fixed !important;
-        left: 54px !important;
-        top: 26px !important;
-        width: 28px !important;
-        height: 28px !important;
-        min-width: 28px !important;
-        min-height: 28px !important;
         border-radius: 50% !important;
         background: var(--red) !important;
-        color: #ffffff !important;
-        border: 2px solid #ffffff !important;
+        color: var(--card-white) !important;
+        border: 2px solid var(--card-white) !important;
         box-shadow: 0 2px 6px rgba(41, 41, 37, 0.25) !important;
-        padding: 0 !important;
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        z-index: 999999 !important;
         cursor: pointer !important;
-        transition: transform 0.15s ease, background-color 0.15s ease !important;
-    }}
-    [data-testid="stExpandSidebarButton"]:hover,
-    button[data-testid="stExpandSidebarButton"]:hover {{
-        background: #782228 !important;
-        transform: scale(1.1) !important;
     }}
     [data-testid="stExpandSidebarButton"] span,
     button[data-testid="stExpandSidebarButton"] span {{
-        color: #ffffff !important;
-        font-size: 16px !important;
+        color: var(--card-white) !important;
+    }}
+
+    [data-testid="stSidebarCollapseButton"] button {{
+        border-radius: 50% !important;
+        background: var(--red) !important;
+        color: var(--card-white) !important;
+        border: 2px solid var(--card-white) !important;
+        box-shadow: 0 2px 6px rgba(41, 41, 37, 0.25) !important;
+        cursor: pointer !important;
+    }}
+    [data-testid="stSidebarCollapseButton"] button span {{
+        color: var(--card-white) !important;
+    }}
+
+    /* Accessible Focus Ring for Keyboard Navigation */
+    [data-testid="stSidebar"] .stButton button:focus-visible,
+    .stButton > button:focus-visible,
+    .stDownloadButton > button:focus-visible,
+    [data-baseweb="tab"]:focus-visible,
+    [data-testid="stExpandSidebarButton"]:focus-visible,
+    [data-testid="stSidebarCollapseButton"] button:focus-visible,
+    [data-testid="stExpander"] summary:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible,
+    select:focus-visible,
+    [tabindex]:focus-visible {{
+        outline: var(--focus-ring) !important;
+        outline-offset: var(--focus-offset) !important;
     }}
 
     /* =========================================================================
-       AUTO-STABILIZATION & FLUID RESPONSIVE LAYOUT (NO WASTED LEFT/RIGHT SPACE)
+       FLUID FLEX SHELL & STABLE CHART CONTAINER (NO DELAYED WIDTH JUMP)
        ========================================================================= */
-
     .main,
     [data-testid="stMain"] {{
         flex: 1 1 auto !important;
         min-width: 0 !important;
-        transition: width 0.22s cubic-bezier(0.16, 1, 0.3, 1), margin-left 0.22s cubic-bezier(0.16, 1, 0.3, 1) !important;
+        max-width: 100% !important;
+        overflow-x: hidden !important;
     }}
 
-    /* Dynamic fluid main container widths avoiding wasted margin gaps */
-    [data-testid="stSidebar"][data-collapsed="true"] + div,
-    [data-testid="stSidebar"][data-collapsed="true"] ~ .main,
-    [data-testid="stSidebar"][data-collapsed="true"] ~ [data-testid="stMain"] {{
-        width: calc(100% - 68px) !important;
-        margin-left: 0 !important;
-    }}
-
-    [data-testid="stSidebar"][data-collapsed="false"] + div,
-    [data-testid="stSidebar"][data-collapsed="false"] ~ .main,
-    [data-testid="stSidebar"][data-collapsed="false"] ~ [data-testid="stMain"] {{
-        width: calc(100% - 260px) !important;
-        margin-left: 0 !important;
-    }}
-
-    /* Auto-stabilize block container padding across laptop/desktop screens */
     .main .block-container,
     [data-testid="stAppViewBlockContainer"] {{
         max-width: 100% !important;
-        padding-top: 1.75rem !important;
-        padding-bottom: 3.5rem !important;
-        padding-left: clamp(1.2rem, 2.5vw, 2.8rem) !important;
-        padding-right: clamp(1.2rem, 2.5vw, 2.8rem) !important;
+        width: 100% !important;
+        padding-top: 0.9rem !important;
+        padding-bottom: 2rem !important;
+        padding-left: clamp(0.9rem, 2vw, 2.2rem) !important;
+        padding-right: clamp(0.9rem, 2vw, 2.2rem) !important;
         box-sizing: border-box !important;
     }}
 
@@ -502,14 +638,14 @@ def _build_editorial_css(is_reduced: bool) -> str:
     }}
 
     h1, [data-testid="stHeading"] h1 {{
-        font-size: clamp(2.4rem, 4.5vw, 4.2rem) !important;
-        margin-bottom: 0.25rem !important;
+        font-size: clamp(1.85rem, 3.2vw, 3.0rem) !important;
+        margin-bottom: 0.2rem !important;
     }}
 
     h2, [data-testid="stHeading"] h2 {{
-        font-size: clamp(1.8rem, 3.2vw, 2.8rem) !important;
-        margin-top: 1.5rem !important;
-        margin-bottom: 0.5rem !important;
+        font-size: clamp(1.4rem, 2.4vw, 2.15rem) !important;
+        margin-top: 1.1rem !important;
+        margin-bottom: 0.4rem !important;
     }}
 
     h3, [data-testid="stHeading"] h3, [data-testid="stSubheader"] {{
@@ -526,17 +662,17 @@ def _build_editorial_css(is_reduced: bool) -> str:
 
 
     .cr-sidebar-brand {{
-        padding: 2px 0 8px;
+        padding: 0 0 4px;
         border-bottom: 1.5px solid var(--line);
-        margin-bottom: 8px;
+        margin-bottom: 2px;
     }}
 
     .cr-brand-title {{
         font-family: var(--display);
-        font-size: 1.45rem;
+        font-size: 1.2rem;
         font-weight: 500;
         letter-spacing: -0.05em;
-        line-height: 1.1;
+        line-height: 1.05;
         color: var(--ink);
         margin: 0;
     }}
@@ -659,6 +795,75 @@ def _build_editorial_css(is_reduced: bool) -> str:
         transform: scale(1.05) !important;
     }}
 
+    /* Native SPA Sidebar Buttons (Zero-Flicker Navigation, compact vertical rhythm without negative-margin overlap) */
+    [data-testid="stSidebar"] [data-testid="stVerticalBlock"] {{
+        gap: 5px !important;
+    }}
+
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"],
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] > p,
+    [data-testid="stSidebar"] .stElementContainer,
+    [data-testid="stSidebar"] [data-testid="stElementContainer"] {{
+        margin-top: 0 !important;
+        margin-bottom: 0 !important;
+    }}
+
+    [data-testid="stSidebar"] div[data-testid="stVerticalBlock"] > div.element-container:has(button) {{
+        margin-bottom: 0 !important;
+    }}
+
+    [data-testid="stSidebar"] .stButton {{
+        margin: 0 !important;
+    }}
+
+    [data-testid="stSidebar"] .stButton button {{
+        width: 100% !important;
+        justify-content: flex-start !important;
+        text-align: left !important;
+        gap: 8px !important;
+        padding: 2px 10px !important;
+        min-height: 25px !important;
+        margin: 0 !important;
+        font-family: var(--display) !important;
+        font-size: 0.82rem !important;
+        line-height: 1.12 !important;
+        font-weight: 500 !important;
+        letter-spacing: -0.02em !important;
+        border-radius: var(--radius-sm) !important;
+        box-shadow: none !important;
+        white-space: nowrap !important;
+        transition: transform var(--transition-fast), background-color var(--transition-fast), color var(--transition-fast), border-left-color var(--transition-fast) !important;
+    }}
+
+    [data-testid="stSidebar"] .stButton button[kind="secondary"],
+    [data-testid="stSidebar"] .stButton button[data-testid="stBaseButton-secondary"] {{
+        background-color: transparent !important;
+        color: var(--ink) !important;
+        border: 1px solid transparent !important;
+        border-bottom: 1px dashed var(--line) !important;
+    }}
+
+    [data-testid="stSidebar"] .stButton button[kind="secondary"]:hover,
+    [data-testid="stSidebar"] .stButton button[data-testid="stBaseButton-secondary"]:hover {{
+        transform: translateX(5px) !important;
+        background-color: rgba(238, 227, 166, 0.48) !important;
+        color: var(--red) !important;
+        border-bottom: 1px solid var(--red) !important;
+        border-left: 4px solid var(--red) !important;
+        box-shadow: none !important;
+    }}
+
+    [data-testid="stSidebar"] .stButton button[kind="primary"],
+    [data-testid="stSidebar"] .stButton button[data-testid="stBaseButton-primary"] {{
+        background-color: var(--yellow) !important;
+        color: var(--red) !important;
+        font-weight: 700 !important;
+        border: 1px solid rgba(182, 175, 163, 0.45) !important;
+        border-left: 5px solid var(--red) !important;
+        box-shadow: 2px 3px 6px rgba(50, 43, 28, 0.14) !important;
+        transform: rotate(-0.6deg) scale(1.01) !important;
+    }}
+
     .cr-nav-link:focus-visible {{
         outline: 3px solid var(--blue) !important;
         outline-offset: 2px !important;
@@ -666,8 +871,8 @@ def _build_editorial_css(is_reduced: bool) -> str:
 
     /* Section Banner System with Aligned Local SVG Icon Badge */
     .cr-section-banner {{
-        padding: 6px 0 20px;
-        margin-bottom: 22px;
+        padding: 2px 0 12px;
+        margin-bottom: 14px;
         border-bottom: 1.5px solid var(--line);
         position: relative;
     }}
@@ -968,12 +1173,13 @@ def _build_editorial_css(is_reduced: bool) -> str:
     [data-baseweb="select"] > div:focus-within,
     [data-testid="stDateInput"] > div > div:focus-within,
     [data-testid="stNumberInput"] > div > div:focus-within,
-    .stTextInput > div > div > input:focus,
-    .stNumberInput > div > div > input:focus,
-    .stTextArea > div > div > textarea:focus {{
+    .stTextInput > div > div > input:focus-visible,
+    .stNumberInput > div > div > input:focus-visible,
+    .stTextArea > div > div > textarea:focus-visible {{
         border-color: var(--red) !important;
         box-shadow: 3px 3px 0 var(--red) !important;
-        outline: none !important;
+        outline: var(--focus-ring) !important;
+        outline-offset: var(--focus-offset) !important;
     }}
 
     /* All widget, radio, checkbox, and caption labels (prevent OS dark mode white text on light paper) */
@@ -1039,9 +1245,12 @@ def _build_editorial_css(is_reduced: bool) -> str:
     [data-testid="stMetricValue"],
     [data-testid="stMetricValue"] * {{
         font-family: var(--display) !important;
-        font-size: 2.2rem !important;
+        font-size: clamp(1.25rem, 1.75vw, 1.85rem) !important;
         color: var(--ink) !important;
-        letter-spacing: -0.05em !important;
+        letter-spacing: -0.04em !important;
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
     }}
 
     [data-testid="stMetricLabel"],
@@ -1579,11 +1788,68 @@ def _build_editorial_css(is_reduced: bool) -> str:
         outline-offset: 3px !important;
     }}
 
-    /* Responsive */
+    /* Information grid responsive layout */
+    .cr-info-grid {{
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+    }}
+    .cr-info-span-2 {{
+        grid-column: span 2;
+    }}
+
+    /* Tablet & Mobile Responsive Stabilization (no clipping, truncated metrics, or horizontal overflow) */
+    @media (max-width: 992px) {{
+        [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {{
+            min-width: min(100%, 240px) !important;
+            flex: 1 1 240px !important;
+        }}
+        [data-testid="stTabs"] [role="tablist"],
+        [data-testid="stTabs"] [data-baseweb="tab-list"],
+        [data-baseweb="tab-list"] {{
+            flex-wrap: wrap !important;
+            overflow-x: visible !important;
+            row-gap: 4px !important;
+        }}
+        [data-testid="stTabs"] [role="tablist"] > div,
+        [data-baseweb="tab-list"] > div {{
+            flex-wrap: wrap !important;
+        }}
+        [data-testid="stTabs"] [data-baseweb="tab-highlight"] {{
+            display: none !important;
+        }}
+        [data-baseweb="tab"] {{
+            padding: 8px 12px !important;
+            font-size: 0.94rem !important;
+        }}
+        [data-testid="stMetricValue"] * {{
+            font-size: clamp(1.35rem, 2.5vw, 2.05rem) !important;
+            white-space: normal !important;
+            overflow: visible !important;
+            text-overflow: clip !important;
+        }}
+        [data-testid="stMetricLabel"] *,
+        [data-testid="stMetricLabel"] p {{
+            white-space: normal !important;
+            overflow: visible !important;
+            text-overflow: clip !important;
+        }}
+    }}
+
     @media (max-width: 900px) {{
         .hero-container {{
             grid-template-columns: 1fr;
             gap: 25px;
+        }}
+        .doodle-star, .hero-arrow {{
+            display: none !important;
+        }}
+        .sticky {{
+            margin-left: 0 !important;
+        }}
+        .workflow-panel {{
+            transform: none !important;
+            padding: 24px 18px !important;
         }}
         .stats {{
             grid-template-columns: 1fr 1fr;
@@ -1603,6 +1869,15 @@ def _build_editorial_css(is_reduced: bool) -> str:
         }}
         .plan-grid {{
             grid-template-columns: 1fr;
+        }}
+    }}
+
+    @media (max-width: 767.98px) {{
+        .cr-info-grid {{
+            grid-template-columns: 1fr;
+        }}
+        .cr-info-span-2 {{
+            grid-column: span 1;
         }}
     }}
 
@@ -1638,6 +1913,8 @@ def _build_editorial_css(is_reduced: bool) -> str:
         }}
         .cr-nav-link:hover,
         .cr-nav-link.is-active,
+        [data-testid="stSidebar"] .stButton button[kind="secondary"]:hover,
+        [data-testid="stSidebar"] .stButton button[data-testid="stBaseButton-secondary"]:hover,
         .hero-photo:hover,
         .hero-photo:hover img,
         .place-card:hover .place-art,
@@ -1658,27 +1935,115 @@ def _build_editorial_css(is_reduced: bool) -> str:
     return css
 
 
-def render_sidebar_navigation(active_view: str) -> None:
-    """Render real link navigation with aligned local SVG icons and page-level URL routing."""
-    active_norm = active_view.strip().lower()
+def _nav_to_view(view_key: str) -> None:
+    """Update session state and query params without triggering a browser HTTP reload."""
+    st.session_state["active_view"] = view_key
+    st.session_state["_last_url_view"] = view_key
+    st.query_params["view"] = view_key
 
-    # SVG Icon Definitions (stroke 1.8, 18x18, aria-hidden)
-    icons = {
-        "overview": '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>',
-        "discover": '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>',
-        "planner": '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="3"/><circle cx="18" cy="5" r="3"/><path d="M12 19h4.5a3.5 3.5 0 0 0 0-7h-9a3.5 3.5 0 0 1 0-7H12"/></svg>',
-        "compare": '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
-        "datasets": '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>',
-        "insights": '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>',
-        "devlab": '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v7.31L4.1 20.1A2 2 0 0 0 5.8 23h12.4a2 2 0 0 0 1.7-2.9L14 9.31V2"/><line x1="8.5" y1="2" x2="15.5" y2="2"/><line x1="6.8" y1="15" x2="17.2" y2="15"/></svg>',
-        "model": '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>',
-        "settings": '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>',
-        "information": '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
+
+def _toggle_rail_mode() -> None:
+    """Toggle persistent desktop icon-rail sidebar state without resetting active route."""
+    cur = bool(st.session_state.get("sidebar_rail_mode", False))
+    st.session_state["sidebar_rail_mode"] = not cur
+
+
+def _inject_mobile_drawer_a11y() -> None:
+    """Bind idempotent mobile drawer Escape-to-close and focus management in parent context."""
+    import json
+
+    parent_js = """
+(function() {
+    if (window.__crDrawerListenersActive) return;
+    window.__crDrawerListenersActive = true;
+    document.documentElement.setAttribute('data-cr-drawer-a11y', 'ready');
+
+    function isMobile() {
+        return (window.innerWidth || document.documentElement.clientWidth || 1024) < 768;
     }
+
+    function focusSidebarNav() {
+        [60, 180, 320].forEach(function(ms) {
+            setTimeout(function() {
+                if (!isMobile()) return;
+                var closeOpen = document.querySelector(
+                    'button[aria-label="Collapse sidebar"][aria-expanded="true"],' +
+                    '[data-testid="stSidebarCollapseButton"] button[aria-expanded="true"]'
+                );
+                if (!closeOpen) return;
+                var firstNav = document.querySelector(
+                    '[data-testid="stSidebar"] [class*="st-key-nav_btn_"] button,' +
+                    '[data-testid="stSidebar"] button[data-testid^="stBaseButton-primary"],' +
+                    '[data-testid="stSidebar"] button[data-testid^="stBaseButton-secondary"],' +
+                    'button[aria-label="Collapse sidebar"]'
+                );
+                if (firstNav) firstNav.focus({ preventScroll: true });
+            }, ms);
+        });
+    }
+
+    function onEsc(e) {
+        if (e.key !== 'Escape' || !isMobile()) return;
+        var closeBtn = document.querySelector(
+            'button[aria-label="Collapse sidebar"][aria-expanded="true"],' +
+            '[data-testid="stSidebarCollapseButton"] button[aria-expanded="true"]'
+        );
+        if (!closeBtn) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setTimeout(function() {
+            closeBtn.click();
+            setTimeout(function() {
+                var openBtn = document.querySelector(
+                    '[data-testid="stExpandSidebarButton"] button,' +
+                    'button[data-testid="stExpandSidebarButton"],' +
+                    '[data-testid="stExpandSidebarButton"]'
+                );
+                if (openBtn) openBtn.focus({ preventScroll: true });
+            }, 120);
+        }, 0);
+    }
+
+    function onExpandTrigger(e) {
+        if (!isMobile()) return;
+        var t = e.target && e.target.closest ? e.target.closest('[data-testid="stExpandSidebarButton"], button[aria-label="Expand sidebar"]') : null;
+        if (t) focusSidebarNav();
+    }
+    window.addEventListener('keydown', onEsc, true);
+    document.addEventListener('keydown', onEsc, true);
+    document.addEventListener('mousedown', onExpandTrigger, true);
+    document.addEventListener('click', onExpandTrigger, true);
+})();
+"""
+    components.html(
+        f"""
+        <script>
+        (function() {{
+            var p = window.parent;
+            var doc = p && p.document;
+            if (!doc || !doc.head) return;
+            if (p.__crDrawerA11yParentV4) return;
+            p.__crDrawerA11yParentV4 = true;
+            var s = doc.createElement('script');
+            s.id = 'cr-mobile-drawer-a11y';
+            s.textContent = {json.dumps(parent_js)};
+            doc.head.appendChild(s);
+        }})();
+        </script>
+        """,
+        height=1,
+    )
+
+
+def render_sidebar_navigation(active_view: str) -> None:
+    """Render zero-flicker SPA sidebar navigation with unified SVG rail and accessible drawer."""
+    active_norm = active_view.strip().lower()
+    is_rail = bool(st.session_state.get("sidebar_rail_mode", False))
+    _inject_mobile_drawer_a11y()
 
     groups = [
         {
-            "name": "EXPLORE",
+            "name": "APPLICATION",
             "items": [
                 ("overview", "Overview"),
                 ("discover", "Discover"),
@@ -1687,16 +2052,15 @@ def render_sidebar_navigation(active_view: str) -> None:
             ],
         },
         {
-            "name": "STUDY",
+            "name": "DEV SYLLABUS (U1-U5)",
             "items": [
-                ("datasets", "Datasets"),
-                ("insights", "Insights"),
-                ("devlab", "DEV Lab"),
-                ("model", "Prediction Model"),
+                ("datasets", "Datasets (Unit 1)"),
+                ("insights", "DEV Analytics (U2-U4)"),
+                ("devlab", "DEV Lab (U5 + AI)"),
             ],
         },
         {
-            "name": "HELP",
+            "name": "SYSTEM",
             "items": [
                 ("settings", "Settings"),
                 ("information", "Information"),
@@ -1704,132 +2068,61 @@ def render_sidebar_navigation(active_view: str) -> None:
         },
     ]
 
-    html = """
-    <div class="cr-sidebar-brand">
-        <div class="cr-brand-title" title="CultureRoute"><span class="cr-brand-full">Culture<span>Route</span></span><span class="cr-brand-mini">CR</span></div>
-        <div class="cr-brand-subtitle">DEV AAT · Cultural Tourism Study</div>
-    </div>
-    <nav class="cr-sidebar-nav" aria-label="Main Navigation">
-    """
+    st.sidebar.markdown(
+        """
+        <div class="cr-sidebar-brand">
+            <div class="cr-brand-title" title="CultureRoute"><span class="cr-brand-full">Culture<span>Route</span></span><span class="cr-brand-mini">CR</span></div>
+            <div class="cr-brand-subtitle">DEV AAT · Karnataka Tourism Study</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.sidebar.button(
+        "Expand navigation" if is_rail else "Collapse to Icon Rail",
+        key="btn_sidebar_rail_toggle",
+        help="Expand navigation labels" if is_rail else "Collapse to persistent icon rail",
+        type="secondary",
+        use_container_width=True,
+        on_click=_toggle_rail_mode,
+    )
 
     for g in groups:
-        html += f'<div class="cr-nav-group"><div class="cr-nav-group-title">{g["name"]}</div>'
+        st.sidebar.markdown(
+            f'<div class="cr-nav-group-title" style="margin-top:3px;">{g["name"]}</div>',
+            unsafe_allow_html=True,
+        )
         for key, label in g["items"]:
             is_active = (active_norm == key) or (active_norm == label.lower())
             if key == "devlab" and active_norm in ["lab", "study", "devlab"]:
                 is_active = True
-            elif key == "model" and active_norm in ["model", "prediction", "prediction model"]:
+            elif key == "insights" and active_norm in ["insights", "model", "prediction", "prediction model"]:
                 is_active = True
             elif key == "information" and active_norm in ["information", "info"]:
                 is_active = True
 
-            active_attr = ' aria-current="page" class="cr-nav-link is-active"' if is_active else ' class="cr-nav-link"'
-            icon_svg = icons.get(key, "")
-            html += f'<a href="?view={key}" target="_self"{active_attr} title="{label}">{icon_svg}<span>{label}</span></a>'
-        html += "</div>"
+            st.sidebar.button(
+                label,
+                key=f"nav_btn_{key}",
+                help=label,
+                type="primary" if is_active else "secondary",
+                use_container_width=True,
+                on_click=_nav_to_view,
+                args=(key,),
+            )
 
-    html += """
-    </nav>
-    <div class="sticky" style="background: #eee3a6; padding: 8px 10px; font-family: 'Trebuchet MS', 'Segoe UI', sans-serif; font-size: 0.70rem; line-height: 1.3; color: #292925; transform: rotate(-1deg); position: relative; margin: 8px 2px 4px; box-shadow: 1px 2px 5px rgba(50, 43, 28, 0.10); border: 1px solid #dfd6a8;">
-        <span class="tape" style="position: absolute; width: 36px; height: 10px; background: rgba(237, 230, 194, 0.8); top: -5px; left: 50%; transform: translateX(-50%) rotate(1.5deg);"></span>
-        <div style="font-size: 0.62rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #982b32; margin-bottom: 2px;">Study Data Boundary</div>
-        <p style="margin: 0; font-family: 'Trebuchet MS', 'Segoe UI', sans-serif; font-size: 0.68rem; line-height: 1.25; color: #292925;">
-            Read-only 45-city study; separate India extract catalog. Real routing is opt-in.
-        </p>
-    </div>
-    """
-    st.sidebar.markdown(html, unsafe_allow_html=True)
-
-
-
-
-SECTION_ICONS: dict[str, str] = {
-    "overview": (
-        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
-        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-        '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
-        '<polyline points="9 22 9 12 15 12 15 22"/>'
-        '</svg>'
-    ),
-    "discover": (
-        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
-        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-        '<circle cx="12" cy="12" r="10"/>'
-        '<polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>'
-        '</svg>'
-    ),
-    "planner": (
-        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
-        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-        '<circle cx="6" cy="19" r="3"/>'
-        '<circle cx="18" cy="5" r="3"/>'
-        '<path d="M12 19h4.5a3.5 3.5 0 0 0 0-7h-9a3.5 3.5 0 0 1 0-7H12"/>'
-        '</svg>'
-    ),
-    "compare": (
-        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
-        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-        '<line x1="18" y1="20" x2="18" y2="10"/>'
-        '<line x1="12" y1="20" x2="12" y2="4"/>'
-        '<line x1="6" y1="20" x2="6" y2="14"/>'
-        '<path d="M2 20h20"/>'
-        '</svg>'
-    ),
-    "datasets": (
-        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
-        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-        '<ellipse cx="12" cy="5" rx="9" ry="3"/>'
-        '<path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/>'
-        '<path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>'
-        '</svg>'
-    ),
-    "insights": (
-        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
-        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-        '<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/>'
-        '<polyline points="17 6 23 6 23 12"/>'
-        '</svg>'
-    ),
-    "devlab": (
-        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
-        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-        '<path d="M10 2v7.31L4.1 20.1A2 2 0 0 0 5.8 23h12.4a2 2 0 0 0 1.7-2.9L14 9.31V2"/>'
-        '<line x1="8.5" y1="2" x2="15.5" y2="2"/>'
-        '<line x1="6.8" y1="15" x2="17.2" y2="15"/>'
-        '</svg>'
-    ),
-    "model": (
-        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
-        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-        '<circle cx="12" cy="12" r="10"/>'
-        '<circle cx="12" cy="12" r="6"/>'
-        '<circle cx="12" cy="12" r="2"/>'
-        '</svg>'
-    ),
-    "settings": (
-        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
-        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-        '<line x1="4" y1="21" x2="4" y2="14"/>'
-        '<line x1="4" y1="10" x2="4" y2="3"/>'
-        '<line x1="12" y1="21" x2="12" y2="12"/>'
-        '<line x1="12" y1="8" x2="12" y2="3"/>'
-        '<line x1="20" y1="21" x2="20" y2="16"/>'
-        '<line x1="20" y1="12" x2="20" y2="3"/>'
-        '<line x1="1" y1="14" x2="7" y2="14"/>'
-        '<line x1="9" y1="8" x2="15" y2="8"/>'
-        '<line x1="17" y1="16" x2="23" y2="16"/>'
-        '</svg>'
-    ),
-    "information": (
-        '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.8" '
-        'fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-        '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>'
-        '<path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>'
-        '<line x1="9" y1="7" x2="15" y2="7"/>'
-        '<line x1="9" y1="11" x2="15" y2="11"/>'
-        '</svg>'
-    ),
-}
+    st.sidebar.markdown(
+        """
+        <div class="sticky" style="background: #eee3a6; padding: 6px 8px; font-family: 'Trebuchet MS', 'Segoe UI', sans-serif; font-size: 0.68rem; line-height: 1.2; color: #292925; transform: rotate(-1deg); position: relative; margin: 6px 2px 2px; box-shadow: 1px 2px 5px rgba(50, 43, 28, 0.10); border: 1px solid #dfd6a8;">
+            <span class="tape" style="position: absolute; width: 36px; height: 10px; background: rgba(237, 230, 194, 0.8); top: -5px; left: 50%; transform: translateX(-50%) rotate(1.5deg);"></span>
+            <div style="font-size: 0.62rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #982b32; margin-bottom: 2px;">Karnataka-Only Scope</div>
+            <p style="margin: 0; font-family: 'Trebuchet MS', 'Segoe UI', sans-serif; font-size: 0.68rem; line-height: 1.25; color: #292925;">
+                4 Karnataka cities · 13 raw CSV/JSON files (read-only on disk).
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def render_section_banner(
@@ -1843,16 +2136,16 @@ def render_section_banner(
     kicker_part = f'<span class="cr-eyebrow-text">{kicker}</span>' if kicker else ""
     subtitle_part = f'<p class="cr-section-subtitle">{subtitle}</p>' if subtitle else ""
 
-    html = f"""
-    <div class="cr-section-banner">
-        <div class="cr-section-eyebrow">
-            <span class="cr-section-icon" aria-hidden="true">{icon_svg}</span>
-            {kicker_part}
-        </div>
-        <h1 class="editorial-heading cr-section-title">{title_html}</h1>
-        {subtitle_part}
-    </div>
-    """
+    html = (
+        '<div class="cr-section-banner">'
+        '<div class="cr-section-eyebrow">'
+        f'<span class="cr-section-icon" aria-hidden="true">{icon_svg}</span>'
+        f'{kicker_part}'
+        '</div>'
+        f'<h1 class="editorial-heading cr-section-title">{title_html}</h1>'
+        f'{subtitle_part}'
+        '</div>'
+    )
     st.markdown(html, unsafe_allow_html=True)
 
 
@@ -1863,24 +2156,20 @@ def render_editorial_hero() -> None:
     html = f"""
     <div class="hero-container">
         <div>
-            <div class="eyebrow">Cultural tourism / India / DEV AAT</div>
-            <h1 class="editorial-heading">Explore the culture<br>behind <em>every route.</em></h1>
+            <div class="eyebrow">Cultural tourism / Karnataka / DEV AAT</div>
+            <h1 class="editorial-heading">Explore Karnataka&rsquo;s<br>cultural <em>heritage routes.</em></h1>
             <svg class="hero-underline" viewBox="0 0 460 34" aria-hidden="true">
                 <path d="M4 22C115 6 294 8 455 16M72 31c111-14 256-13 361-7"/>
             </svg>
-            <div class="hero-actions">
-                <a class="button" href="?view=discover">Explore Study Cities <span aria-hidden="true">↗</span></a>
-                <a class="text-link" href="?view=devlab">See the DEV Lab Study <span aria-hidden="true">→</span></a>
-            </div>
             <p class="hero-caption">
-                An offline study of cultural tourism representation across 45 Indian cities,
-                examining the balance between heritage preservation and travel efficiency.
+                A clean cultural-tourism application and Data Exploration &amp; Visualization (DEV Units 1&ndash;5) workbench
+                built exclusively on the 13-file Karnataka dataset across Bengaluru, Gokarna, Hampi, and Mysuru.
             </p>
             <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px;">
-                <span class="tag-synthetic">45 Indian Cities</span>
-                <span class="tag-synthetic">675 Attractions</span>
-                <span class="tag-synthetic">24 Canonical Tables</span>
-                <span class="tag-synthetic">Real Routing: Opt-In</span>
+                <span class="tag-synthetic">4 Karnataka Cities</span>
+                <span class="tag-synthetic">60 Listed Attractions</span>
+                <span class="tag-synthetic">13 Raw CSV/JSON Files</span>
+                <span class="tag-synthetic">1,770 Verified Rows</span>
             </div>
         </div>
         <div class="hero-right">
@@ -1888,15 +2177,15 @@ def render_editorial_hero() -> None:
                 <path d="M50 4 59 34 88 15 72 43 99 52 69 59 83 88 55 70 45 99 40 68 8 82 29 55 1 43 34 40 20 11 46 31Z"/>
             </svg>
             <p class="hero-intro">
-                Find heritage sites, museums, religious places, and food experiences.
-                Then see how the route and the evidence come together.
+                Part 1 solves day-trip discovery, planning, and comparison across Karnataka.
+                Part 2 demonstrates Units 1&ndash;5 DEV concepts, code execution, and local AI analysis.
             </p>
             <figure class="hero-photo">
-                <img src="{img_landscape}" alt="Regional Indian landscape illustration" />
-                <figcaption>A place to begin exploring</figcaption>
+                <img src="{img_landscape}" alt="Regional Karnataka landscape illustration" />
+                <figcaption>Bengaluru · Gokarna · Hampi · Mysuru</figcaption>
             </figure>
             <div class="sticky">
-                45 cities to explore.<br>One route at a time.
+                4 Karnataka cities.<br>3 core app features.
                 <span class="tape" aria-hidden="true"></span>
             </div>
         </div>
@@ -1909,52 +2198,52 @@ def render_editorial_hero() -> None:
 
 
 def render_scoped_stats(
-    cities: int = 45,
-    attractions: int = 675,
-    trips: int = 411,
-    rows: int = 48728,
-    cultural_listings: str = "31.3%",
-    cultural_actions: str = "31.3%",
-    cultural_stops: str = "30.1%",
-    weeks: int = 57,
+    cities: int = 4,
+    attractions: int = 60,
+    legs: int = 424,
+    rows: int = 1770,
+    files: int = 13,
+    cultural_listings: str = "20.0%",
+    cultural_stops: str = "18.9%",
+    trips: int = 39,
 ) -> None:
-    """Render the 8 audited scoped statistics in the prototype two-tier format."""
+    """Render the 8 audited Karnataka dataset statistics on Overview."""
     html = f"""
-    <section class="stats" aria-label="Project scope">
+    <section class="stats" aria-label="Karnataka dataset scope">
         <div class="stat">
             <strong>{cities}</strong>
-            <span>Indian cities<br>in the study</span>
+            <span>Karnataka cities<br>(Bengaluru, Gokarna, Hampi, Mysuru)</span>
         </div>
         <div class="stat">
             <strong>{attractions}</strong>
-            <span>listed attractions<br>in scope</span>
+            <span>listed attractions<br>(15 per city catalog)</span>
         </div>
         <div class="stat">
-            <strong>{trips}</strong>
-            <span>non-cancelled trips<br>in the analysis</span>
+            <strong>{legs}</strong>
+            <span>directed travel legs<br>(cab &amp; walk matrix)</span>
         </div>
         <div class="stat">
             <strong>{rows:,}</strong>
-            <span>distinct source rows<br>across 24 tables</span>
+            <span>total dataset rows<br>across {files} CSV/JSON files</span>
         </div>
     </section>
 
-    <section class="stats" style="margin-top: -30px; border-top: none;" aria-label="Cultural representation shares">
+    <section class="stats" style="margin-top: -30px; border-top: none;" aria-label="Karnataka cultural shares">
         <div class="stat">
             <strong>{cultural_listings}</strong>
-            <span>Listings Cultural Share<br>211 of 675 catalog attractions</span>
-        </div>
-        <div class="stat">
-            <strong>{cultural_actions}</strong>
-            <span>Interaction Cultural Share<br>2,144 of 6,850 matched events</span>
+            <span>Cultural POI Share<br>12 of 60 catalog attractions</span>
         </div>
         <div class="stat">
             <strong>{cultural_stops}</strong>
-            <span>Planned Cultural Share<br>961 of 3,191 selected stops</span>
+            <span>Planned Cultural Stops<br>55 of 291 scheduled stops</span>
         </div>
         <div class="stat">
-            <strong>{weeks}</strong>
-            <span>Complete Forecast Weeks<br>Last-12 MAE: 3.42 (last-week)</span>
+            <strong>{trips}</strong>
+            <span>Recorded Trips<br>37 non-cancelled itineraries</span>
+        </div>
+        <div class="stat">
+            <strong>Units 1-5</strong>
+            <span>Complete DEV Syllabus<br>Interactive labs + Local AI</span>
         </div>
     </section>
     """
@@ -1962,53 +2251,53 @@ def render_scoped_stats(
 
 
 def render_feature_grid() -> None:
-    """Render the 2x2 architectural feature grid matching the prototype."""
+    """Render the clean 3 Core App Features + DEV Syllabus split matching the problem statement."""
     html = """
     <div style="margin-top: 30px;">
-        <div class="eyebrow">01 / Discover and decide</div>
-        <h2 class="editorial-heading" style="margin-top: 0;">Everything you need<br>to make a <em>day count</em></h2>
-        <p style="color: var(--muted); max-width: 550px; margin-top: -5px; font-size: 0.95rem;">
-            Find the places that interest you, check what a route can cover, and keep the method in view.
+        <div class="eyebrow">Application &amp; DEV Syllabus Split</div>
+        <h2 class="editorial-heading" style="margin-top: 0;">Three core features,<br>five syllabus <em>units</em></h2>
+        <p style="color: var(--muted); max-width: 580px; margin-top: -5px; font-size: 0.95rem;">
+            Keep the cultural-tourism problem statement clean up front, and inspect every DEV concept cleanly below.
         </p>
     </div>
     <div class="feature-grid">
         <article class="feature">
             <span class="feature-icon" aria-hidden="true">01</span>
             <div>
-                <h3>Directed Travel Matrix</h3>
+                <h3>Feature 1 · Attraction Discovery</h3>
                 <p>
-                    10 attractions per city feature recorded directed walking and cab legs in the synthetic travel matrix.
-                    The remaining 5 attractions are preserved as discovery-only catalog entries. Missing legs are never guessed.
+                    Filter Karnataka attractions across Bengaluru, Gokarna, Hampi, and Mysuru by cultural category,
+                    entry fee status, and step-free accessibility, paired with spatial maps.
                 </p>
             </div>
         </article>
         <article class="feature">
             <span class="feature-icon" aria-hidden="true">02</span>
             <div>
-                <h3>Dual-Objective Day Planner</h3>
+                <h3>Feature 2 · Cultural Day Planner</h3>
                 <p>
-                    Deterministic itinerary engine ranking feasible schedules for minimum elapsed time versus maximum
-                    cultural stop representation. Reproduces the Jaipur Saturday specification baseline with exact currency and carbon accounting.
+                    Generate deterministic cab or walk day itineraries from recorded travel-matrix legs,
+                    respecting opening hours, time window, and INR budget constraints.
                 </p>
             </div>
         </article>
         <article class="feature">
             <span class="feature-icon" aria-hidden="true">03</span>
             <div>
-                <h3>Transparent Statistical Methods</h3>
+                <h3>Feature 3 · Trade-Off Comparison</h3>
                 <p>
-                    Classical Wilson score intervals, conjugate Beta(1,1) Bayesian posteriors, and maximum-likelihood lognormal
-                    footfall estimation. Strictly rule-based and transparent without opaque AI/ML black boxes.
+                    Compare Plan A (Fastest Time) side-by-side against Plan B (Most Cultural Stops)
+                    to measure exact minutes, INR cost, and CO2 carbon trade-offs.
                 </p>
             </div>
         </article>
         <article class="feature">
             <span class="feature-icon" aria-hidden="true">04</span>
             <div>
-                <h3>Evaluator DEV Lab</h3>
+                <h3>DEV Units 1-5 + Safe Lab &amp; Local AI</h3>
                 <p>
-                    Full 24-table schema catalog profiling, guided pandas operations, SQLite authorizer-enforced read-only sandbox,
-                    and formula-safe CSV/Parquet export engines covering all 5 syllabus units.
+                    Complete syllabus coverage on untouched raw files: Data types &amp; cleaning (U1-U2),
+                    Descriptive stats, correlation &amp; TSA baselines (U3), Wilke visuals (U4), and DSL/SQL Lab + Ollama AI (U5).
                 </p>
             </div>
         </article>
@@ -2018,18 +2307,35 @@ def render_feature_grid() -> None:
 
 
 def render_category_cards() -> None:
-    """Render the four photographic category cards with lifted layout and golden-glow hover."""
+    """Render the four photographic category cards with live Karnataka attraction counts."""
+    import pandas as pd
+
     img_fort = get_asset_base64("heritage-fort.avif")
     img_museum = get_asset_base64("museum-interior.jpg")
     img_temple = get_asset_base64("golden-temple.jpg")
     img_food = get_asset_base64("local-food.jpg")
 
+    poi_csv = Path(__file__).resolve().parent.parent / "karnataka_data" / "karnataka_attractions_poi.csv"
+    counts = {"heritage": 0, "museum": 0, "religious": 0, "food": 0}
+    total_pois = 60
+    if poi_csv.exists():
+        df_c = pd.read_csv(poi_csv)
+        total_pois = len(df_c)
+        vc = df_c["poi_category"].value_counts().to_dict()
+        for k in counts:
+            counts[k] = int(vc.get(k, 0))
+
+    def _fmt(cat: str) -> str:
+        n = counts[cat]
+        pct = (n / max(total_pois, 1)) * 100.0
+        return f"{n} / {total_pois} Karnataka POIs ({pct:.1f}%)"
+
     html = f"""
     <div style="margin-top: 35px;">
-        <div class="eyebrow">A little inspiration</div>
+        <div class="eyebrow">Indexed Cultural Categories</div>
         <h2 class="editorial-heading" style="margin-top: 0;">Culture is in the <em>details</em></h2>
-        <p style="color: var(--muted); max-width: 550px; margin-top: -5px; font-size: 0.95rem;">
-            Categories the project studies across attraction listings, online interactions, and planned stops.
+        <p style="color: var(--muted); max-width: 580px; margin-top: -5px; font-size: 0.95rem;">
+            Exact category shares across the {total_pois} attractions indexed across Bengaluru, Gokarna, Hampi, and Mysuru.
         </p>
     </div>
     <div class="place-grid">
@@ -2039,7 +2345,7 @@ def render_category_cards() -> None:
             </div>
             <span class="card-kicker">01 / Heritage &amp; Forts</span>
             <h3>Stories in stone</h3>
-            <p>Explore historic places and see whether they make it into a feasible day plan. (72 catalog attractions, 34.1%)</p>
+            <p>Explore historic forts and monuments in the Karnataka catalog. ({_fmt("heritage")})</p>
         </article>
         <article class="place-card lifted">
             <div class="place-art">
@@ -2047,23 +2353,23 @@ def render_category_cards() -> None:
             </div>
             <span class="card-kicker">02 / Museums &amp; Galleries</span>
             <h3>Rooms to remember</h3>
-            <p>Compare catalog presence with saves and selected itinerary stops. (53 catalog attractions, 25.1%)</p>
+            <p>Inspect gallery and museum listings with entry fees and hours. ({_fmt("museum")})</p>
         </article>
         <article class="place-card">
             <div class="place-art">
-                <img src="{img_temple}" alt="The Golden Temple and surrounding water in Amritsar" loading="lazy" />
+                <img src="{img_temple}" alt="Historic temple complex photography" loading="lazy" />
             </div>
             <span class="card-kicker">03 / Religious Sites</span>
             <h3>Places of meaning</h3>
-            <p>Explore living heritage and see how religious sites appear in planned stops. (48 catalog attractions, 22.7%)</p>
+            <p>Explore sacred heritage temples and shrines across the 4 cities. ({_fmt("religious")})</p>
         </article>
         <article class="place-card">
             <div class="place-art">
-                <img src="{img_food}" alt="Indian meal with curries, rice, bread, and snacks" loading="lazy" />
+                <img src="{img_food}" alt="Traditional regional meal" loading="lazy" />
             </div>
             <span class="card-kicker">04 / Food Experiences</span>
             <h3>Local flavor, local context</h3>
-            <p>Make room for food experiences in a schedule that respects time and budget. (38 catalog attractions, 18.0%)</p>
+            <p>Find culinary venues that fit time and budget constraints. ({_fmt("food")})</p>
         </article>
     </div>
     """
@@ -2081,8 +2387,8 @@ def render_workflow_panel() -> None:
         <div class="steps">
             <div class="step">
                 <b>1</b>
-                <h3>Pick your place</h3>
-                <p>Choose one of the 45 Indian study cities, visit date, start time, budget, and desired stop count.</p>
+                <h3>Pick a Karnataka City</h3>
+                <p>Choose Bengaluru, Gokarna, Hampi, or Mysuru along with your visit date, budget, and transport mode.</p>
             </div>
             <div class="step">
                 <b>2</b>

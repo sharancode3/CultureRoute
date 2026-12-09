@@ -1,5 +1,9 @@
 # CultureRoute UI/UX specification
 
+**Active Build Note (`Karnataka` Branch):** The live application serves the **9-route Karnataka build** (`Overview`, `Discover`, `Planner`, `Compare`, `Datasets`, `DEV Analytics`, `DEV Lab`, `Settings`, `Information`) backed by `karnataka_data/` (`4` cities, `60` attractions, `13` files, `1,770` multi-grain rows). Sidebar supports **Desktop Expanded Labels**, a **Persistent Collapsed Icon Rail** (`72px`), and an accessible **Mobile Drawer**, preserving zero emojis, no dot textures, and warm-paper tokens (`#f7f3e9`, `#292925`, `#982b32`, `#365376`, `#eee3a6`, `#b6afa3`). *References below to 45 cities / 24 tables reflect the earlier historical prototype.*
+
+---
+
 **Status:** Design specification with [current Streamlit behavior](PHASE8_REPAIR.md). Real plans display uncertainty, known fee subtotal, and explicit route failure; the landing-page prototype remains static.
 **Visual reference:** supplied 28.8-second Acme template recording
 **Product reference:** `CultureRoute_DEV_AAT_Project_Specification.pdf` pp. 1–5, 7–8

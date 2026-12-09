@@ -1,14 +1,11 @@
-"""CultureRoute Streamlit Application Entrypoint (Corrective Redesign R1-R8).
+"""CultureRoute Streamlit Application Entrypoint (Karnataka DEV Build).
 
 Provides:
-- Editorial overview matching Acme reference video and site/dist design system.
-- Synthetic Research Study (45 Indian cities, 675 attractions, 411 trips, 24 tables).
-- Discover Catalog with category, price, and accessibility filtering.
-- Deterministic Day Planner & Plan Comparison Engine (Jaipur specification fixture).
-- Insights & Predictions (Cultural shares, weekly forecasting, footfall imputation).
-- DEV Lab Evaluator Workspace (Units 1-5, SQLite authorizer sandbox, typed exports).
-- Settings and Information screens.
-- Strict two-pack boundary: SmartTrip and WanderMatch are the sole active project data.
+- Project Overview: 3 core cultural-tourism workflows + 5 DEV syllabus units on karnataka_data/ (4 cities, 60 POIs, 13 CSV/JSON files, 1,770 rows).
+- Discover: City-scoped attraction catalog and Karnataka UNESCO/real heritage anchors preserving Unknown fields and partial coverage.
+- Planner & Compare: Deterministic Karnataka day-trip builder & side-by-side Plan A vs Plan B comparator sharing a frozen snapshot.
+- DEV Units 1-5: Datasets (Unit 1), DEV Analytics (Units 1-4), and safe DEV Lab (Unit 5 JSON DSL, Read-Only SQL & Local Ollama AI).
+- Session-local Settings and concise Information guide.
 """
 
 from __future__ import annotations
@@ -38,6 +35,7 @@ from cultureroute.study_db import (
     DEFAULT_STUDY_DB,
 )
 from cultureroute.datasets_view import render_datasets_screen
+from cultureroute.dev_lab_view import render_devlab_screen
 from cultureroute.insights_view import render_insights_screen
 from cultureroute.model_view import render_model_screen
 from cultureroute.ui_components import (
@@ -89,10 +87,8 @@ from cultureroute.dev_lab import (
     filter_and_derive_poi,
     groupby_aggregate_stops,
     pivot_city_category_matrix,
-    transform_user_interactions,
     get_syllabus_reference_units,
 )
-from cultureroute.dev_lab_ui import render_dev_lab_ui
 
 # Optional real data paths
 BOUNDARY_GEOJSON = Path(__file__).resolve().parent / "data" / "india_boundary.geojson"
@@ -145,21 +141,10 @@ def _ensure_real_catalog_db() -> bool:
 
 
 @st.cache_data(ttl=3600)
-def _get_city_guides_df(city_id: str) -> pd.DataFrame:
-    with open_study_cache() as conn:
-        rows = conn.execute(
-            "SELECT display_name, languages, specialisation, years_experience, rating, review_count "
-            "FROM tour_guides WHERE city_id = ? ORDER BY rating DESC",
-            (city_id,),
-        ).fetchall()
-    return pd.DataFrame([dict(r) for r in rows])
-
-
-@st.cache_data(ttl=3600)
 def _get_devlab_actions_df() -> pd.DataFrame:
     with open_study_cache() as conn:
         return pd.read_sql_query(
-            "SELECT interaction_type, count(*) as count FROM user_interactions GROUP BY interaction_type ORDER BY count DESC",
+            "SELECT travel_mode, count(*) as count FROM trip_legs GROUP BY travel_mode ORDER BY count DESC",
             conn,
         )
 
@@ -325,7 +310,7 @@ st.set_page_config(
     page_title="CultureRoute · Cultural Day Trip Planner & DEV Lab",
     page_icon=str(FAVICON_PNG) if FAVICON_PNG.exists() else None,
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="auto",
 )
 
 # Inject Editorial CSS System & warm-paper Plotly defaults
@@ -337,9 +322,9 @@ boundary_validator = _get_boundary_validator()
 
 # Session State Initialization for Settings
 if "default_city" not in st.session_state:
-    st.session_state["default_city"] = "Jaipur"
+    st.session_state["default_city"] = "Hampi"
 if "table_page_size" not in st.session_state:
-    st.session_state["table_page_size"] = 15
+    st.session_state["table_page_size"] = 25
 
 # Navigation Destinations (8 Screens)
 # Compatibility declarations for legacy test expectations:
@@ -363,9 +348,16 @@ NAV_OPTIONS = [
     "Information",
 ]
 
-# Query param deep-linking and state synchronization
+# Zero-flicker SPA navigation state synchronized with query params (including browser Back to '/')
 query_params = st.query_params
-view_param = str(query_params.get("view", "overview")).lower().strip()
+url_view = str(query_params.get("view", "")).lower().strip()
+if "active_view" not in st.session_state:
+    st.session_state["active_view"] = url_view if url_view else "overview"
+elif url_view != st.session_state.get("_last_url_view", ""):
+    st.session_state["active_view"] = url_view if url_view else "overview"
+st.session_state["_last_url_view"] = url_view
+
+view_param = str(st.session_state.get("active_view", "overview")).lower().strip()
 
 # Query param legacy routing checks (retained for backward compatibility and traceability)
 if view_param in ["overview"]:
@@ -421,17 +413,57 @@ render_sidebar_navigation(view_mode)
 if view_mode == "Overview":
     render_editorial_hero()
 
-    report = verify_and_audit_study()
+    from cultureroute.study_data import get_karnataka_inventory, load_karnataka_table
 
+    @st.cache_data(ttl=3600)
+    def _compute_karnataka_overview_metrics():
+        inv = get_karnataka_inventory()
+        cities_df = load_karnataka_table("karnataka_cities.csv")
+        pois_df = load_karnataka_table("karnataka_attractions_poi.csv")
+        legs_df = load_karnataka_table("karnataka_travel_matrix.csv")
+        trips_df = load_karnataka_table("karnataka_trips.csv")
+        stops_df = load_karnataka_table("karnataka_itinerary_stops.csv")
+
+        cult_cats = {"heritage", "museum", "religious", "food"}
+        n_pois = len(pois_df)
+        cult_pois = int(pois_df["poi_category"].isin(cult_cats).sum()) if "poi_category" in pois_df.columns else 0
+        cult_pct = f"{(cult_pois / max(n_pois, 1) * 100.0):.1f}%"
+
+        if "entity_id" in stops_df.columns and "poi_id" in pois_df.columns:
+            stops_m = stops_df.merge(
+                pois_df[["poi_id", "poi_category"]].rename(columns={"poi_category": "_poi_cat"}),
+                left_on="entity_id",
+                right_on="poi_id",
+                how="inner",
+            )
+            n_stops = len(stops_m)
+            cult_stops = int(stops_m["_poi_cat"].isin(cult_cats).sum())
+            stops_pct = f"{(cult_stops / max(n_stops, 1) * 100.0):.1f}%"
+        else:
+            stops_pct = "0.0%"
+
+        return {
+            "cities": len(cities_df),
+            "attractions": n_pois,
+            "legs": len(legs_df),
+            "rows": sum(item["rows"] for item in inv),
+            "files": len(inv),
+            "cultural_listings": cult_pct,
+            "cultural_stops": stops_pct,
+            "trips": len(trips_df),
+            "pois_df": pois_df,
+        }
+
+    ov_m = _compute_karnataka_overview_metrics()
     render_scoped_stats(
-        cities=report.india_cities_count,
-        attractions=report.india_attractions_count,
-        trips=report.study_trips_count,
-        rows=report.distinct_rows_count,
-        cultural_listings=f"{report.cultural_attractions_count / report.india_attractions_count:.1%}",
-        cultural_actions=f"{report.cultural_interactions_count / report.matched_interactions_count:.1%}",
-        cultural_stops=f"{report.cultural_selected_stops_count / report.selected_stops_count:.1%}",
-        weeks=report.complete_weeks_count,
+        cities=ov_m["cities"],
+        attractions=ov_m["attractions"],
+        legs=ov_m["legs"],
+        rows=ov_m["rows"],
+        files=ov_m["files"],
+        cultural_listings=ov_m["cultural_listings"],
+        cultural_stops=ov_m["cultural_stops"],
+        trips=ov_m["trips"],
     )
 
     render_feature_grid()
@@ -440,113 +472,111 @@ if view_mode == "Overview":
 
     render_workflow_panel()
 
-    # Compact Insights Preview
-    st.markdown('<h2 class="editorial-heading">Cultural Share <em>Insights Preview</em></h2>', unsafe_allow_html=True)
+    # Compact Karnataka Insights Preview (pure karnataka_data/)
+    st.markdown('<h2 class="editorial-heading">Karnataka Dataset <em>At a Glance</em></h2>', unsafe_allow_html=True)
     st.markdown(
-        "A preview of cultural representation across the three separate analytical populations in the study."
+        f"Live breakdown computed directly from `karnataka_data/karnataka_attractions_poi.csv` ({ov_m['attractions']} attractions across {ov_m['cities']} cities)."
     )
+
+    ka_prev_df = ov_m["pois_df"].copy()
+    ka_prev_df["is_cultural"] = ka_prev_df["poi_category"].isin(["heritage", "museum", "religious", "food"])
 
     prev_c1, prev_c2 = st.columns([1.2, 0.8])
     with prev_c1:
-        share_data = pd.DataFrame([
-            {"Population": "1. Listed Attractions", "Cultural Share (%)": 31.3, "Count": "211 / 675 POIs"},
-            {"Population": "2. User Interactions", "Cultural Share (%)": 31.3, "Count": "2,144 / 6,850 actions"},
-            {"Population": "3. Scheduled Stops", "Cultural Share (%)": 30.1, "Count": "961 / 3,191 stops"}
-        ])
+        city_prev = (
+            ka_prev_df.groupby("city_name", as_index=False)
+            .agg(total=("poi_id", "count"), cultural=("is_cultural", "sum"))
+        )
+        city_prev["Cultural Share (%)"] = (city_prev["cultural"] / city_prev["total"] * 100.0).round(1)
+        city_prev["Count"] = city_prev.apply(lambda r: f"{int(r['cultural'])} / {int(r['total'])} POIs", axis=1)
+        city_prev = city_prev.sort_values("Cultural Share (%)", ascending=True)
+
         fig_prev = px.bar(
-            share_data,
+            city_prev,
             x="Cultural Share (%)",
-            y="Population",
+            y="city_name",
             orientation="h",
             text="Count",
-            color="Population",
-            color_discrete_sequence=["#982b32", "#365376", "#7d6f58"]
+            color="city_name",
+            color_discrete_sequence=["#7d6f58", "#b79d5b", "#365376", "#982b32"],
         )
+        fig_prev.update_traces(textposition="outside", cliponaxis=False)
         fig_prev.update_layout(
-            height=260,
+            title="Cultural Share by Karnataka City",
+            height=270,
             showlegend=False,
-            margin=dict(l=10, r=20, t=10, b=20),
+            margin=dict(l=10, r=80, t=40, b=20),
             paper_bgcolor="#f7f3e9",
             plot_bgcolor="#ffffff",
-            xaxis=dict(range=[0, 45], title="Cultural Proportion (%)"),
-            yaxis=dict(title="")
+            xaxis=dict(range=[0, 58], title="Cultural Proportion (%)"),
+            yaxis=dict(title=""),
         )
         apply_editorial_chart_theme(fig_prev)
         st.plotly_chart(fig_prev, use_container_width=True)
 
     with prev_c2:
-        fig_donut = go.Figure(data=[go.Pie(
-            labels=["Heritage", "Museums", "Religious", "Food Experiences"],
-            values=[72, 53, 48, 38],
-            hole=0.5,
-            marker=dict(colors=["#982b32", "#365376", "#b79d5b", "#7d6f58"]),
-            textinfo="percent+label",
-            hoverinfo="label+value+percent"
-        )])
+        cat_prev = ka_prev_df["poi_category"].value_counts().reset_index()
+        cat_prev.columns = ["Category", "Count"]
+        fig_donut = go.Figure(
+            data=[
+                go.Pie(
+                    labels=cat_prev["Category"].str.title(),
+                    values=cat_prev["Count"],
+                    hole=0.5,
+                    marker=dict(colors=["#982b32", "#365376", "#b79d5b", "#7d6f58", "#2e5d4b", "#4f637b"]),
+                    textinfo="percent+label",
+                    hoverinfo="label+value+percent",
+                )
+            ]
+        )
         fig_donut.update_layout(
-            title="Cultural Category Breakdown (211 POIs)",
-            height=260,
+            title="All 60 Karnataka Attractions",
+            height=270,
             paper_bgcolor="#f7f3e9",
-            margin=dict(l=10, r=10, t=35, b=10),
-            showlegend=False
+            margin=dict(l=10, r=10, t=40, b=10),
+            showlegend=False,
         )
         apply_editorial_chart_theme(fig_donut)
         st.plotly_chart(fig_donut, use_container_width=True)
 
-    # Frequently Asked Questions
     st.markdown("---")
-    st.markdown('<h2 class="editorial-heading">A few useful <em>questions</em></h2>', unsafe_allow_html=True)
+    st.markdown('<h2 class="editorial-heading">Key Project <em>Questions</em></h2>', unsafe_allow_html=True)
 
-    with st.expander("Is CultureRoute a live travel booking platform?"):
+    with st.expander("What dataset powers CultureRoute?"):
         st.write(
-            "No. CultureRoute is an academic research and syllabus demonstration system for the DEV AAT project. "
-            "It evaluates cultural tourism representation using verified synthetic study datasets (SmartTrip and WanderMatch). "
-            "It does not execute real reservations or use live commercial booking APIs."
+            "CultureRoute runs exclusively on the standalone `karnataka_data/` dataset (13 raw CSV/JSON files, 1,770 rows across "
+            "Bengaluru, Gokarna, Hampi, and Mysuru). Raw files on disk remain completely untouched; every computation runs in-memory."
         )
 
-    with st.expander("Does every catalog attraction have a recorded route leg?"):
+    with st.expander("How are the Application Features separated from DEV Syllabus Analytics?"):
         st.write(
-            "No. In each of the 45 Indian study cities, exactly 10 attractions feature recorded directed legs in the "
-            "`poi_travel_matrix` dataset (supporting walking and cab travel). The remaining 5 attractions are preserved "
-            "as discovery-only catalog entries. Missing legs are never guessed or interpolated."
+            "Part 1 (Discover, Planner, Compare) solves cultural day-trip discovery and deterministic routing across Karnataka with zero theory clutter. "
+            "Part 2 (Datasets U1, DEV Analytics U2-U4, DEV Lab U5 + Local AI) demonstrates every concept from your 5 DEV syllabus units."
         )
 
-    with st.expander("How does CultureRoute predict weekly cultural demand?"):
+    with st.expander("How does the Local AI Assistant work in DEV Lab?"):
         st.write(
-            "CultureRoute incorporates a trained, regularized Poisson count regression model (Prediction Model view) "
-            "evaluated with strict chronological zero-leakage holdout splits across 45 Indian study cities and 57 complete weeks. "
-            "Routing remains purely deterministic and rules-based to ensure 100% reproducible itineraries."
+            "In DEV Lab, you can ask questions about any Karnataka file in plain English, choose Auto / Visual Chart / Table / Text output, "
+            "and use local Ollama models (`gemma3:4b`, `qwen2.5-coder:3b`, `qwen3:4b`)—or the Deterministic Rule Engine fallback when offline—"
+            "to generate and run allowlisted JSON analysis plans and bounded read-only SQL queries."
         )
-
-    with st.expander("How does CultureRoute support SDG 8, Target 8.9?"):
-        st.write(
-            "Target 8.9 calls for policies to promote sustainable tourism that creates jobs and promotes local culture and products. "
-            "CultureRoute specifically studies and increases the visibility of local heritage, museums, religious sites, and culinary traditions. "
-            "It does not claim real economic impact from synthetic research data."
-        )
-
-    # Closing Action Section
-    st.markdown("""
-    <div style="text-align: center; padding: 40px 20px 20px; border-top: 1px solid #b6afa3; margin-top: 40px;">
-        <h2 class="editorial-heading" style="margin-bottom: 8px;">Make room for <em>culture in the day</em></h2>
-        <p style="color: #5c5852; max-width: 600px; margin: 0 auto 20px;">
-            Select a study city to inspect catalog attractions and matrix coverage, or launch DEV Lab to profile tables and execute queries.
-        </p>
-    </div>
-    """, unsafe_allow_html=True)
 
     def _nav_to(target_view: str) -> None:
+        st.session_state["active_view"] = target_view
+        st.session_state["_last_url_view"] = target_view
         st.query_params["view"] = target_view
 
+    st.markdown("<br>", unsafe_allow_html=True)
+    st.caption("Traveler Path: Discover -> Planner -> Compare  |  Evaluator Path: Datasets (U1) -> DEV Analytics (U2-U4) -> DEV Lab (U5)")
     cta_c1, cta_c2, cta_c3, cta_c4 = st.columns(4)
     with cta_c1:
-        st.button("Explore Discover", key="btn_cta_discover", on_click=_nav_to, args=("discover",))
+        st.button("1. Discover Karnataka", key="btn_cta_discover", use_container_width=True, on_click=_nav_to, args=("discover",))
     with cta_c2:
-        st.button("Open Day Planner", key="btn_cta_planner", on_click=_nav_to, args=("planner",))
+        st.button("2. Day Planner", key="btn_cta_planner", use_container_width=True, on_click=_nav_to, args=("planner",))
     with cta_c3:
-        st.button("View Statistical Insights", key="btn_cta_insights", on_click=_nav_to, args=("insights",))
+        st.button("3. DEV Analytics (U2-U4)", key="btn_cta_insights", use_container_width=True, on_click=_nav_to, args=("insights",))
     with cta_c4:
-        st.button("Launch DEV Lab", key="btn_cta_lab", on_click=_nav_to, args=("devlab",))
+        st.button("4. DEV Lab (Code + AI)", key="btn_cta_lab", type="primary", use_container_width=True, on_click=_nav_to, args=("devlab",))
 
 
 # ==============================================================================
@@ -555,91 +585,54 @@ if view_mode == "Overview":
 elif view_mode == "Discover":
     render_section_banner(
         section_key="discover",
-        title_html="Discover Study Cities & <em>Cultural Venues</em>",
-        subtitle="Explore the 45 Indian study cities and their 675 attractions from the verified study packs.",
-        kicker="01 / ATTRACTION CATALOG & SPATIAL DISCOVERY",
+        title_html="Discover Karnataka <em>Cultural Venues</em>",
+        subtitle="Explore all 60 attractions across Bengaluru, Gokarna, Hampi, and Mysuru from karnataka_data/.",
+        kicker="01 / KARNATAKA ATTRACTION CATALOG & SPATIAL DISCOVERY",
     )
 
     tab_synthetic_discover, tab_legacy_discover = st.tabs([
-        "Synthetic Research Study (45 Cities / 675 Attractions)",
-        "Real-Place Discovery (India Extract Catalog)"
+        "Karnataka Study Catalog (4 Cities / 60 Attractions)",
+        "UNESCO & Real Heritage Anchors (Karnataka)"
     ])
 
     with tab_synthetic_discover:
-        cities = get_study_cities()
+        all_study = get_study_cities()
+        cities = [c for c in all_study if c.get("state") == "Karnataka"] or all_study
         city_names = [c["name"] for c in cities]
-        all_states = ["All States (45 Cities)"] + sorted(list(set(c["state"] for c in cities if c.get("state"))))
+        pref_city = st.session_state.get("default_city", "Hampi")
+        def_city = pref_city if pref_city in city_names else ("Hampi" if "Hampi" in city_names else city_names[0])
 
-        def_city = st.session_state.get("default_city", "Jaipur")
-
-        # Callback for state change
-        def on_discover_state_change():
-            new_state = st.session_state.get("discover_state_filter")
-            if new_state and new_state != "All States (45 Cities)":
-                matching = [c["name"] for c in cities if c.get("state") == new_state]
-                if matching:
-                    st.session_state["discover_city_select"] = matching[0]
-            else:
-                st.session_state["discover_city_select"] = def_city
-
-        # Callback for filter reset (resets state, city, category, fee, and accessibility)
         def reset_discover_filters():
             st.session_state["discover_cat_filter"] = "All Categories"
             st.session_state["discover_price_filter"] = "All Prices"
             st.session_state["discover_step_free"] = False
-            st.session_state["discover_state_filter"] = "All States (45 Cities)"
             st.session_state["discover_city_select"] = def_city
+            st.session_state["pills_discover_hub"] = None
 
-        # Quick City Hubs Pills for 1-Touch Navigation
-        st.markdown("**Quick City Hubs (Instant 1-Click Navigation):**")
-        quick_hubs = ["Jaipur", "New Delhi", "Mumbai", "Varanasi", "Kochi", "Agra", "Bengaluru", "Kolkata"]
+        st.markdown("**Quick Karnataka City Hubs (1-Click Navigation):**")
+        quick_hubs = ["Hampi", "Mysuru", "Bengaluru", "Gokarna"]
 
         def _on_discover_pill_pick() -> None:
             picked = st.session_state.get("pills_discover_hub")
-            if picked:
-                st.session_state["discover_state_filter"] = "All States (45 Cities)"
+            if picked and picked in city_names:
                 st.session_state["discover_city_select"] = picked
 
         st.pills(
-            "Quick City Hubs",
+            "Quick Karnataka Hubs",
             quick_hubs,
             key="pills_discover_hub",
             label_visibility="collapsed",
             on_change=_on_discover_pill_pick,
         )
 
-        d_col1, d_col2 = st.columns([1.5, 2.5])
+        if st.session_state.get("discover_city_select") not in city_names:
+            st.session_state["discover_city_select"] = def_city
+
+        d_col1, d_col2 = st.columns([1.4, 2.6])
         with d_col1:
-            st_c1, st_c2 = st.columns([1.1, 1.3])
-            with st_c1:
-                selected_state = st.selectbox(
-                    "Filter by State",
-                    all_states,
-                    index=0,
-                    key="discover_state_filter",
-                    on_change=on_discover_state_change
-                )
-
-            if selected_state != "All States (45 Cities)":
-                city_subset = [c for c in cities if c.get("state") == selected_state]
-            else:
-                city_subset = cities
-
-            subset_names = [c["name"] for c in city_subset]
-
-            # Guard against invalid previous city selection when state changes
-            cur_city_choice = st.session_state.get("discover_city_select", def_city)
-            if cur_city_choice not in subset_names:
-                cur_city_choice = subset_names[0]
-                st.session_state["discover_city_select"] = cur_city_choice
-
-            city_idx = subset_names.index(cur_city_choice) if cur_city_choice in subset_names else 0
-
-            with st_c2:
-                selected_city_name = st.selectbox("Select Study City", subset_names, index=city_idx, key="discover_city_select")
-
-            matching_cities = [c for c in city_subset if c["name"] == selected_city_name]
-            selected_city = matching_cities[0] if matching_cities else (city_subset[0] if city_subset else cities[0])
+            selected_city_name = st.selectbox("Select Karnataka City", city_names, key="discover_city_select")
+            matching_cities = [c for c in cities if c["name"] == selected_city_name]
+            selected_city = matching_cities[0] if matching_cities else cities[0]
 
             st.markdown(f"""
             <div style="background: #ffffff; border: 1px solid #b6afa3; padding: 14px 18px; margin-top: 10px;">
@@ -679,28 +672,36 @@ elif view_mode == "Discover":
         if cat_filter != "All Categories":
             filtered_df = filtered_df[filtered_df["poi_category"] == cat_filter]
         if price_filter == "Paid (INR > 0)":
-            filtered_df = filtered_df[filtered_df["entry_cost_num"].fillna(0.0) > 0]
+            filtered_df = filtered_df[filtered_df["entry_cost_num"].notna() & (filtered_df["entry_cost_num"] > 0)]
         elif price_filter == "Free Entry (INR 0)":
-            filtered_df = filtered_df[filtered_df["entry_cost_num"].fillna(0.0) == 0]
+            filtered_df = filtered_df[filtered_df["entry_cost_num"].notna() & (filtered_df["entry_cost_num"] == 0)]
         elif price_filter == "Unknown Fee":
             filtered_df = filtered_df[filtered_df["entry_cost_num"].isna() | filtered_df["entry_cost"].isna() | (filtered_df["entry_cost"].astype(str).str.strip() == "")]
         if step_free_filter:
             filtered_df = filtered_df[filtered_df["accessibility"].isin(["full", "step_free"])]
 
-        # Summary Metrics
+        # Summary Metrics (distinguishing city-scoped matrix legs vs discovery-only entries)
         m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Catalog Attractions", f"{len(filtered_df)} / {len(df_att)}")
-        m2.metric("Matrix Covered", f"{sum(1 for _, r in filtered_df.iterrows() if r['in_travel_matrix'])} POIs", "10 in travel matrix")
-        m3.metric("Discovery-Only", f"{sum(1 for _, r in filtered_df.iterrows() if not r['in_travel_matrix'])} POIs", "5 without matrix legs")
+        m1.metric("Filtered Attractions", f"{len(filtered_df)} / {len(df_att)} in {selected_city_name}")
+        m2.metric("Matrix Covered", f"{sum(1 for _, r in filtered_df.iterrows() if r['in_travel_matrix'])} POIs", "Supported directed legs")
+        m3.metric("Discovery-Only", f"{sum(1 for _, r in filtered_df.iterrows() if not r['in_travel_matrix'])} POIs", "Missing route leg (not guessed)")
         m4.metric("Cultural POIs", f"{sum(1 for _, r in filtered_df.iterrows() if r['poi_category'] in ['heritage', 'museum', 'religious', 'food'])}")
+        st.caption(
+            f"Partial Scope Note: `{selected_city_name}` lists {len(df_att)} catalog POIs out of 60 total across 4 indexed Karnataka cities. "
+            "Missing fees, hours, or accessibility stay 'Unknown'; discovery-only entries lack directed matrix legs and do not imply statewide or full-city coverage."
+        )
 
         if len(filtered_df) > 0:
-            # Table Display
+            # Table Display (preserve unknowns honestly instead of filling with 0)
             display_cols = [
                 "poi_id", "name", "poi_category", "typical_duration_minutes",
                 "entry_cost", "currency", "opens_at", "closes_at", "accessibility", "in_travel_matrix"
             ]
-            table_df = filtered_df[display_cols].rename(columns={
+            table_df = filtered_df[display_cols].copy()
+            for col_u in ["entry_cost", "opens_at", "closes_at", "accessibility"]:
+                if col_u in table_df.columns:
+                    table_df[col_u] = table_df[col_u].fillna("Unknown").replace("", "Unknown")
+            table_df = table_df.rename(columns={
                 "poi_id": "POI ID",
                 "name": "Attraction Name",
                 "poi_category": "Category",
@@ -712,31 +713,14 @@ elif view_mode == "Discover":
                 "accessibility": "Accessibility",
                 "in_travel_matrix": "Matrix Covered"
             })
+            row_limit = int(st.session_state.get("table_page_size", 25))
+            if len(table_df) > row_limit:
+                st.caption(f"Showing first {row_limit} of {len(table_df)} matching POIs (adjustable in Settings).")
+                table_df = table_df.head(row_limit)
             st.dataframe(table_df, use_container_width=True, hide_index=True)
         else:
             st.warning(f"No attractions in {selected_city_name} match the active filters (Category: '{cat_filter}', Fee Status: '{price_filter}', Step-Free: {step_free_filter}).")
             st.info("Click 'Reset' or select 'All Categories' / 'All Prices' to display all catalog attractions.")
-
-        # WanderMatch Guide Telemetry Integration (cached)
-        guides_df_raw = _get_city_guides_df(selected_city["city_id"])
-
-        with st.expander(f"WanderMatch Guide Telemetry for {selected_city_name} ({len(guides_df_raw)} registered profiles)"):
-            st.caption(
-                "Read-only guide specialization records from WanderMatch pack (PS-11.db). "
-                "Informational telemetry only; CultureRoute does not offer commercial guide booking."
-            )
-            if not guides_df_raw.empty:
-                g_df = guides_df_raw.rename(columns={
-                    "display_name": "Guide Name",
-                    "languages": "Languages",
-                    "specialisation": "Domain Specialization",
-                    "years_experience": "Experience (Years)",
-                    "rating": "Rating",
-                    "review_count": "Reviews"
-                })
-                st.dataframe(g_df, hide_index=True, use_container_width=True)
-            else:
-                st.info(f"No specific guide records registered for {selected_city_name} in WanderMatch telemetry.")
 
         # Enhanced Spatial & Category Distribution (Multi-Representation)
         if len(filtered_df) > 0:
@@ -1022,454 +1006,103 @@ elif view_mode == "Discover":
                 </div>
                 ''', unsafe_allow_html=True)
     with tab_legacy_discover:
-        st.markdown("""
-        <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-left: 4px solid #982b32; padding: 16px 20px; margin-bottom: 18px;">
-            <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
-                <div style="font-family: Georgia, serif; font-size: 1.15rem; font-weight: bold; color: #292925;">
-                    Real-Place Discovery &middot; India Extract Catalog
+        from cultureroute.study_data import load_karnataka_table
+
+        st.markdown(
+            """
+            <div style="background: var(--card-white); border: var(--card-border); border-left: 4px solid var(--red); padding: 14px 18px; margin-bottom: 16px;">
+                <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
+                    <div style="font-family: var(--display); font-size: 1.1rem; font-weight: 700; color: var(--ink);">
+                        Karnataka UNESCO &amp; Real Heritage Anchors
+                    </div>
+                    <span class="tag-synthetic">KARNATAKA_DATA SUBSET · UNKNOWNS PRESERVED</span>
                 </div>
-                <span style="font-size: 0.72rem; font-weight: bold; color: #982b32; border: 1px solid #982b32; padding: 2px 6px;">
-                    SIX-ZONE EXTRACT &middot; FIELD DETAILS VARY
-                </span>
+                <p style="font-size: 0.84rem; color: var(--muted); margin: 6px 0 0;">
+                    Reads exclusively from <code>karnataka_unesco_sites.json</code>, <code>karnataka_real_heritage_places.csv</code>, and
+                    <code>karnataka_real_settlements.csv</code>. Unverified hours, entry fees, and accessibility stay <code>Unknown</code>;
+                    distances are straight-line Haversine (never routed travel times) and do not imply statewide coverage.
+                </p>
             </div>
-            <div style="font-size: 0.84rem; color: #5c5852; margin-top: 6px; line-height: 1.6;">
-                Explore real Indian settlements and cultural heritage sites imported from licensed open datasets
-                (UNECE UN/LOCODE, Wikidata UNESCO Indian sites, and verified heritage monuments).
-                <br><strong>Note on Separation:</strong> This explorer operates on real geospatial points across India and is completely separated
-                from the 45-city synthetic research study. Proximity is measured as <em>straight-line distance (haversine)</em>, never road distance or travel time.
-                Hours, admission fees, and accessibility are preserved as <code>UNKNOWN</code> unless verified by official primary notices.
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+            """,
+            unsafe_allow_html=True,
+        )
 
-        if not REAL_CATALOG_DB.exists():
-            _ensure_real_catalog_db()
+        unesco_df = load_karnataka_table("karnataka_unesco_sites.json")
+        heritage_df = load_karnataka_table("karnataka_real_heritage_places.csv")
+        settle_df = load_karnataka_table("karnataka_real_settlements.csv")
 
-        if not REAL_CATALOG_DB.exists():
-            st.warning("Real catalog database (data/real_catalog.db) is not present. Run `python -m cultureroute.ingest` to build the real-place index.")
-        else:
-            cat_store = RealCatalogStore(REAL_CATALOG_DB)
-            meta = cat_store.get_all_metadata()
-            counts = cat_store.get_counts()
-            snap_date = meta.get("snapshot_date", "2026-11-10")
-            source_ext_date = meta.get("source_extract_date", snap_date)
-            extract_dates = sorted({r["extract_date"] for r in cat_store.get_extract_registry()
-                                    if r["status"] == "COMPLETED" and r.get("extract_date")})
-            if extract_dates:
-                source_ext_date = extract_dates[0] if len(extract_dates) == 1 else f"{extract_dates[0]}–{extract_dates[-1]}"
-            cov_level = meta.get("coverage_level", "Partial Coverage")
-            cov_note = meta.get("coverage_note", "Multi-State Subsets")
+        ka_m1, ka_m2, ka_m3 = st.columns(3)
+        ka_m1.metric("UNESCO Entries (JSON)", f"{len(unesco_df)}", "karnataka_unesco_sites.json")
+        ka_m2.metric("Real Heritage Places", f"{len(heritage_df)}", "karnataka_real_heritage_places.csv")
+        ka_m3.metric("Indexed Settlements", f"{len(settle_df)}", "karnataka_real_settlements.csv")
 
-            # Coverage & Status Metrics derived from validated index metadata
-            m_c1, m_c2, m_c3, m_c4 = st.columns(4)
-            m_c1.metric("Indexed Settlements", f"{counts['settlements']:,}", "UN/LOCODE, OSM & Curated")
-            m_c2.metric("Indexed Cultural Places", f"{counts['places']:,}", "UNESCO, ASI & OSM")
-            m_c3.metric("Coverage Scope", cov_level, cov_note)
-            m_c4.metric("Source Snapshot Date", source_ext_date, f"Imported: {snap_date}")
+        def _extract_json_status(raw_val: object) -> str:
+            try:
+                obj = json.loads(str(raw_val))
+                return str(obj.get("status", "unknown")).upper()
+            except Exception:
+                return "UNKNOWN"
 
-            # Expandable Zone Registry & Geographic Breadth Inspector
-            extract_reg = cat_store.get_extract_registry()
-            if extract_reg:
-                with st.expander(f"Official Zone Extracts Registry ({len(extract_reg)} zones registered) & Coverage Audit"):
-                    st.caption("Derived directly from catalog extract_registry table. Each zone is processed independently with stable upstream IDs and atomic staging verification.")
-                    z_rows = []
-                    for r in extract_reg:
-                        z_rows.append({
-                            "Zone Name": r["zone_name"],
-                            "Extract File": r["filename"],
-                            "Status": r["status"],
-                            "Source Extract Date": r["extract_date"],
-                            "Imported On": r["import_date"],
-                            "Settlements": f"{r['rows_settlements']:,}",
-                            "Cultural Places": f"{r['rows_places']:,}",
-                            "Upstream Checksum": r["sha256"][:12] + "..." if r.get("sha256") else "N/A"
-                        })
-                    st.dataframe(pd.DataFrame(z_rows), use_container_width=True, hide_index=True)
-                    st.markdown(f"**Indexed Coverage Regions:** {meta.get('covered_regions', 'N/A')}")
-                    if meta.get("pending_regions") and meta.get("pending_regions") != "None (All 6 Zones Indexed)":
-                        st.markdown(f"**Pending Regions:** :orange[{meta.get('pending_regions')}]")
-                    else:
-                        st.markdown("**Pending Regions:** :green[None — Complete 6-Zone Nationwide Extract Active]")
-
-            st.markdown("<br>", unsafe_allow_html=True)
-
-            # Two search pathways: Settlement Search vs Direct Coordinates / State Exploration
-            real_search_mode = st.pills(
-                "Search Mode",
-                ["Search by Settlement Name", "Explore by State / Region", "Coordinate Proximity Search"],
-                default="Search by Settlement Name",
-                key="real_discovery_search_mode",
-                label_visibility="collapsed"
-            ) or "Search by Settlement Name"
-
-            if real_search_mode == "Search by Settlement Name":
-                st.markdown("**Search Indian Settlements (Cities, Towns, Villages, Hamlets, Rural Localities):**")
-                s_col1, s_col2 = st.columns([3, 1])
-                with s_col1:
-                    settle_query = st.text_input(
-                        "Settlement Name",
-                        value="Badami",
-                        placeholder="e.g. Guwahati, Badami, Khajuraho, Konark, Sohra, Tezpur, Udaipur, Anegundi",
-                        key="real_settle_search_input",
-                        label_visibility="collapsed"
-                    ).strip()
-                with s_col2:
-                    search_radius = st.slider("Search Radius (km Proximity)", min_value=5, max_value=50, value=25, step=5, key="real_radius_slider")
-
-                if not settle_query:
-                    st.info("Enter a settlement name above to search the indexed real-place catalog.")
-                else:
-                    matching_settlements = cat_store.search_settlements(settle_query)
-                    if not matching_settlements:
-                        st.warning(f"'{settle_query}' not found in this index. [State: Unindexed in Current Extract]")
-                        st.caption("Note on Search: A failed search indicates the locality is unindexed in the current source extract, not proof that the place does not exist. The current catalog indexes UN/LOCODE points, historical gazetteers, and real OpenStreetMap zone extracts.")
-                    else:
-                        st.success(f"Found {len(matching_settlements)} matching settlement record(s).")
-
-                        # Disambiguation selector if multiple settlements match
-                        if len(matching_settlements) > 1:
-                            st.markdown(f"**Disambiguation:** Multiple settlements matched '{settle_query}'. Select the target location:")
-                            settle_options = {
-                                f"{s.name} ({s.state}{f' &middot; {s.district}' if s.district else ''} &middot; {s.settlement_type.title()}) [ID: {s.settlement_id}]": s
-                                for s in matching_settlements
-                            }
-                            selected_label = st.selectbox("Disambiguate Settlement", list(settle_options.keys()), key="disambig_settle_select")
-                            target_settle = settle_options[selected_label]
-                        else:
-                            target_settle = matching_settlements[0]
-
-                        # Display target settlement card
-                        st.markdown(f"""
-                        <div style="background: #ffffff; border: 1.5px solid #b6afa3; padding: 12px 16px; margin: 10px 0 16px 0;">
-                            <div style="display:flex; justify-content:space-between; align-items:center;">
-                                <div>
-                                    <span style="font-size: 1.05rem; font-weight: bold; color: #292925;">{target_settle.name}</span>
-                                    <span style="font-size: 0.82rem; color: #5c5852; margin-left: 8px;">State: <strong>{target_settle.state}</strong>{f' | District: <strong>{target_settle.district}</strong>' if target_settle.district else ''} | Type: <strong>{target_settle.settlement_type.title()}</strong></span>
-                                </div>
-                                <span style="font-size: 0.75rem; background: #f0ebe1; padding: 2px 8px; border: 1px solid #dcd4c8;">Lat: {target_settle.latitude:.4f}, Lon: {target_settle.longitude:.4f}</span>
-                            </div>
-                            <div style="font-size: 0.78rem; color: #8b7e66; margin-top: 4px;">
-                                Upstream Source: {target_settle.source_name} &middot; Record ID: <code>{target_settle.source_record_id}</code> &middot; Extract Date: {target_settle.extract_date.isoformat()}
-                            </div>
-                        </div>
-                        """, unsafe_allow_html=True)
-
-                        # Category filter for nearby attractions
-                        cat_filter_opt = st.selectbox(
-                            "Filter Attractions by Category",
-                            ["All Cultural Categories", "Heritage", "Museum", "Religious", "Food"],
-                            key="real_cat_filter_nearby"
-                        )
-                        selected_cat = None
-                        if cat_filter_opt == "Heritage":
-                            selected_cat = CulturalCategory.HERITAGE
-                        elif cat_filter_opt == "Museum":
-                            selected_cat = CulturalCategory.MUSEUM
-                        elif cat_filter_opt == "Religious":
-                            selected_cat = CulturalCategory.RELIGIOUS
-                        elif cat_filter_opt == "Food":
-                            selected_cat = CulturalCategory.FOOD
-
-                        # Proximity search
-                        nearby_results = cat_store.search_nearby_places(
-                            lat=target_settle.latitude,
-                            lon=target_settle.longitude,
-                            radius_km=float(search_radius),
-                            category=selected_cat
-                        )
-
-                        if not nearby_results:
-                            st.info(f"Honest Empty Result: No matching mapped cultural attractions found within {search_radius} km straight-line proximity of {target_settle.name} in this index. (Note: this reflects mapped records in the current extract, not proof that no cultural venues exist nearby).")
-                        else:
-                            st.markdown(f"**Cultural Attractions within {search_radius} km of {target_settle.name} ({len(nearby_results)} found):**")
-                            st.caption("Straight-line proximity is indicated. Hours, entry fees, and step-free accessibility are preserved as UNKNOWN unless primary evidence exists.")
-
-                            # Build results table
-                            res_rows = []
-                            for p, dist in nearby_results:
-                                res_rows.append({
-                                    "Place Name": p.name,
-                                    "Straight-Line Proximity": f"{dist:.2f} km",
-                                    "Category": p.cultural_category.value.title(),
-                                    "Subcategory": (p.subcategory or "").replace("_", " ").title(),
-                                    "State": p.state,
-                                    "Source ID": p.source_id,
-                                    "Opening Hours": p.opening_hours.status.value,
-                                    "Entry Fee": p.entry_fee.status.value,
-                                    "Accessibility": p.accessibility.status.value,
-                                    "Source URL": p.source_url
-                                })
-                            res_df = pd.DataFrame(res_rows)
-                            st.dataframe(res_df, use_container_width=True, hide_index=True)
-
-                            # Paired spatial orientation map
-                            st.markdown("**Spatial Orientation Map (Schematic Proximity Points):**")
-                            map_df = pd.DataFrame([
-                                {
-                                    "name": p.name,
-                                    "lat": p.latitude,
-                                    "lon": p.longitude,
-                                    "dist_label": f"{dist:.2f} km",
-                                    "cat": p.cultural_category.value.title()
-                                }
-                                for p, dist in nearby_results
-                            ])
-                            # Add target settlement point
-                            map_df = pd.concat([
-                                pd.DataFrame([{
-                                    "name": f"Settlement: {target_settle.name}",
-                                    "lat": target_settle.latitude,
-                                    "lon": target_settle.longitude,
-                                    "dist_label": "0.00 km (Center)",
-                                    "cat": "Settlement Center"
-                                }]),
-                                map_df
-                            ], ignore_index=True)
-
-                            fig_spatial = px.scatter(
-                                map_df,
-                                x="lon",
-                                y="lat",
-                                text="name",
-                                color="cat",
-                                hover_data=["dist_label", "cat"],
-                                labels={"lon": "Longitude (°E)", "lat": "Latitude (°N)", "cat": "Category"},
-                                title=f"Geographic Proximity from {target_settle.name} (Radius: {search_radius} km)",
-                                color_discrete_map={
-                                    "Settlement Center": "#292925",
-                                    "Heritage": "#982b32",
-                                    "Museum": "#365376",
-                                    "Religious": "#b79d5b",
-                                    "Food": "#7d6f58"
-                                }
-                            )
-                            fig_spatial.update_traces(textposition="top center", marker=dict(size=12))
-                            fig_spatial.update_layout(
-                                height=420,
-                                paper_bgcolor="#f7f3e9",
-                                plot_bgcolor="#ffffff",
-                                margin=dict(l=20, r=20, t=40, b=20)
-                            )
-                            apply_editorial_chart_theme(fig_spatial)
-                            st.plotly_chart(fig_spatial, use_container_width=True)
-                            st.caption("Schematic Proximity Points: Straight-line haversine coordinates. Does not represent routed road geometry.")
-
-            elif real_search_mode == "Explore by State / Region":
-                st.markdown("**Browse Real Cultural Places by Covered State / Union Territory:**")
-                all_states = cat_store.get_all_states()
-                selected_state = st.selectbox("Select State / Region", all_states, key="real_state_browse_select")
-
-                state_places = cat_store.get_places_by_state(selected_state)
-                st.markdown(f"**Indexed Venues in {selected_state} ({len(state_places)} venues):**")
-
-                if not state_places:
-                    st.info(f"No mapped cultural attractions indexed for {selected_state} in this extract. This does not establish that none exist.")
-                else:
-                    sp_rows = []
-                    for p in state_places:
-                        sp_rows.append({
-                            "Place Name": p.name,
-                            "Category": p.cultural_category.value.title(),
-                            "Subcategory": (p.subcategory or "").replace("_", " ").title(),
-                            "Latitude": p.latitude,
-                            "Longitude": p.longitude,
-                            "Source ID": p.source_id,
-                            "Hours": p.opening_hours.status.value,
-                            "Admission": p.entry_fee.status.value,
-                            "Accessibility": p.accessibility.status.value,
-                            "Source URL": p.source_url
-                        })
-                    st.dataframe(pd.DataFrame(sp_rows), use_container_width=True, hide_index=True)
-
-            else: # Coordinate Proximity Search
-                st.markdown("**Direct Coordinate Proximity Search (GPS Latitude & Longitude):**")
-                c1, c2, c3 = st.columns(3)
-                with c1:
-                    in_lat = st.number_input("Latitude (°N)", value=15.9189, format="%.4f", key="real_coord_lat")
-                with c2:
-                    in_lon = st.number_input("Longitude (°E)", value=75.6842, format="%.4f", key="real_coord_lon")
-                with c3:
-                    in_rad = st.number_input("Radius (km)", value=25.0, min_value=1.0, max_value=100.0, step=5.0, key="real_coord_rad")
-
-                coord_results = cat_store.search_nearby_places(lat=in_lat, lon=in_lon, radius_km=in_rad)
-                if not coord_results:
-                    st.info(f"Honest Empty Result: No indexed cultural venues found within {in_rad:.1f} km of ({in_lat:.4f}, {in_lon:.4f}).")
-                else:
-                    st.markdown(f"**Found {len(coord_results)} places within {in_rad:.1f} km:**")
-                    c_rows = []
-                    for p, dist in coord_results:
-                        c_rows.append({
-                            "Place Name": p.name,
-                            "Proximity": f"{dist:.2f} km",
-                            "Category": p.cultural_category.value.title(),
-                            "Source ID": p.source_id,
-                            "State": p.state,
-                            "Source URL": p.source_url
-                        })
-                    st.dataframe(pd.DataFrame(c_rows), use_container_width=True, hide_index=True)
-
-            # Phase 7: Place-Detail View and Venue Evidence Inspector
-            st.markdown("---")
-            st.markdown("### Place Field Evidence Inspector")
-            st.caption(
-                "Inspect field-level evidence for real catalog places. "
-                "Fields without direct primary source evidence remain strictly UNKNOWN. "
-                "Note: A verified pilot venue does NOT imply nationwide verification of all 62,203 catalog places."
-            )
-
-            ev_col1, ev_col2, ev_col3 = st.columns([2, 1, 1])
-            with ev_col1:
-                # Provide quick access to verified pilot places or custom search
-                pilot_places_lookup = {
-                    "WD:Q9141 (Taj Mahal, Agra, Uttar Pradesh)": "WD:Q9141",
-                    "WD:Q187635 (Qutb Minar, Delhi)": "WD:Q187635",
-                    "WD:Q839211 (Brihadisvara Temple, Thanjavur, Tamil Nadu)": "WD:Q839211",
-                    "WD:Q825236 (Badami Cave Temples, Bagalkot, Karnataka)": "WD:Q825236",
-                    "WD:Q7293002 (Rani ki Vav, Patan, Gujarat)": "WD:Q7293002",
-                    "OSM:way/458786992 (Rang Ghar, Sivasagar, Assam)": "OSM:way/458786992",
-                    "OSM:way/225927819 (Kamakhya Devi Temple, Guwahati - Discovery-Only)": "OSM:way/225927819",
+        if not heritage_df.empty:
+            st.markdown("**1. Real Heritage Anchors (Hours, Fees & Step-Free Status Preserved)**")
+            her_view = pd.DataFrame(
+                {
+                    "Source ID": heritage_df["source_id"],
+                    "Heritage Place": heritage_df["name"],
+                    "District": heritage_df["district"].fillna("Unknown"),
+                    "Category": heritage_df["cultural_category"].fillna("Unknown"),
+                    "Opening Hours": heritage_df["opening_hours_json"].map(_extract_json_status),
+                    "Entry Fee": heritage_df["entry_fee_json"].map(_extract_json_status),
+                    "Accessibility": heritage_df["accessibility_json"].map(_extract_json_status),
                 }
-                selected_pilot_key = st.selectbox(
-                    "Select Place to Inspect",
-                    list(pilot_places_lookup.keys()) + ["Custom Source ID..."],
-                    key="evidence_inspector_place_select"
+            )
+            st.dataframe(her_view, use_container_width=True, hide_index=True)
+
+        c_un, c_st = st.columns([1.0, 1.3])
+        with c_un:
+            st.markdown("**2. UNESCO Entries in Karnataka JSON**")
+            if not unesco_df.empty:
+                st.dataframe(
+                    unesco_df[["name", "state", "latitude", "longitude", "wikidata_uri"]].rename(
+                        columns={"name": "Site Name", "state": "State", "latitude": "Lat", "longitude": "Lng", "wikidata_uri": "Wikidata URI"}
+                    ),
+                    use_container_width=True,
+                    hide_index=True,
                 )
-                if selected_pilot_key == "Custom Source ID...":
-                    chosen_source_id = st.text_input("Enter Real Place Source ID (e.g. WD:Q9141 or OSM:way/...)", value="WD:Q9141", key="evidence_custom_sid").strip()
-                else:
-                    chosen_source_id = pilot_places_lookup[selected_pilot_key]
-
-            with ev_col2:
-                req_visit_date = st.date_input("Visit Date", value=date(2026, 11, 10), key="evidence_visit_date")
-            with ev_col3:
-                req_visitor_profile = st.selectbox(
-                    "Visitor Group",
-                    ["INDIAN_ADULT", "FOREIGN_ADULT", "CHILD"],
-                    index=0,
-                    key="evidence_visitor_profile"
-                )
-
-            # Resolve place and evidence
-            target_place = cat_store.get_place_by_id(chosen_source_id)
-            ev_store = VenueEvidenceStore(VENUE_EVIDENCE_DB)
-
-            if not target_place:
-                st.warning(f"Source ID '{chosen_source_id}' not found in the published catalog.")
             else:
-                # Place Header Card
-                st.markdown(f"""
-                <div style="background: #ffffff; border: 1.5px solid #292925; padding: 14px 18px; margin: 12px 0 16px 0; border-radius: 4px;">
-                    <div style="display:flex; justify-content:space-between; align-items:flex-start;">
-                        <div>
-                            <span style="font-size: 1.25rem; font-weight: bold; color: #292925;">{target_place.name}</span>
-                            <span style="font-size: 0.85rem; color: #5c5852; margin-left: 10px;">
-                                Category: <strong>{target_place.cultural_category.value.title()}</strong>
-                                ({target_place.subcategory or 'General'}) &middot;
-                                State: <strong>{target_place.state}</strong>
-                                {f' &middot; District: <strong>{target_place.district}</strong>' if target_place.district else ''}
-                            </span>
-                        </div>
-                        <span style="font-size: 0.78rem; background: #e8f0fe; color: #1a73e8; padding: 4px 10px; border-radius: 3px; font-weight: 500;">
-                            Source ID: <code>{target_place.source_id}</code>
-                        </span>
-                    </div>
-                    <div style="font-size: 0.80rem; color: #5c5852; margin-top: 8px;">
-                        Upstream Record: <strong>{target_place.upstream_type}</strong> (<code>{target_place.upstream_id}</code>) &middot;
-                        Coordinates: {target_place.latitude:.4f}°N, {target_place.longitude:.4f}°E &middot;
-                        Extract Date: <code>{target_place.source_extract_date.isoformat()}</code> &middot;
-                        Catalog Import: <code>{target_place.import_date.isoformat()}</code>
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
+                st.info("No UNESCO entries found in karnataka_unesco_sites.json.")
 
-                # Resolve all 5 target fields
-                inspect_fields = [
-                    ("Opening Hours", "opening_hours"),
-                    ("Entry Fee / Admission", "entry_fee"),
-                    ("Step-Free Accessibility", "step_free_access"),
-                    ("Operating Status", "operating_status"),
-                    ("Typical Visit Duration", "typical_duration")
-                ]
-
-                field_display_cards = []
-                for label, f_key in inspect_fields:
-                    res = ev_store.resolve_field(
-                        source_id=chosen_source_id,
-                        field_name=f_key,
-                        visit_date=req_visit_date,
-                        visitor_profile=req_visitor_profile,
-                        clock_date=date(2026, 11, 10)
-                    )
-
-                    status_val = res.status.value
-                    if status_val == "KNOWN":
-                        status_val = "VERIFIED"
-
-                    # Status badge styling
-                    if status_val == "VERIFIED":
-                        badge_color = "#0f5132"
-                        badge_bg = "#d1e7dd"
-                    elif status_val == "PROVISIONAL":
-                        badge_color = "#055160"
-                        badge_bg = "#cff4fc"
-                    elif status_val == "STALE":
-                        badge_color = "#664d03"
-                        badge_bg = "#fff3cd"
-                    elif status_val == "CONFLICTING":
-                        badge_color = "#842029"
-                        badge_bg = "#f8d7da"
-                    else: # UNKNOWN
-                        badge_color = "#41464b"
-                        badge_bg = "#e2e3e5"
-
-                    source_link_html = f'<a href="{res.source_url}" target="_blank" style="color:#0d6efd; text-decoration:none;">{res.source_citation}</a>' if res.source_url else (res.source_citation or "No primary source")
-                    chk_date_str = res.checked_date.isoformat() if res.checked_date else "Not checked"
-
-                    field_display_cards.append({
-                        "Field": label,
-                        "Status": f'<span style="background:{badge_bg}; color:{badge_color}; padding:2px 8px; border-radius:3px; font-weight:bold; font-size:0.75rem;">{status_val}</span>',
-                        "Resolved Detail": res.display_text,
-                        "Applicable Visitor Scope": res.visitor_scope,
-                        "Checked Date": chk_date_str,
-                        "Source Citation & Authority": source_link_html,
-                    })
-
-                st.markdown(
-                    pd.DataFrame(field_display_cards).to_html(escape=False, index=False),
-                    unsafe_allow_html=True
+        with c_st:
+            st.markdown("**3. Search Karnataka Settlements Extract**")
+            settle_q = st.text_input("Filter Karnataka settlements by name or district", value="", key="ka_real_settle_q").strip()
+            s_work = settle_df.copy()
+            if settle_q:
+                q_low = settle_q.lower()
+                s_mask = (
+                    s_work["name"].astype(str).str.lower().str.contains(q_low, na=False)
+                    | s_work["district"].fillna("").astype(str).str.lower().str.contains(q_low, na=False)
                 )
-
-                st.markdown("<br>", unsafe_allow_html=True)
-                with st.expander("Audit & Raw Evidence Records for this Place"):
-                    raw_records = ev_store.get_evidence_records(chosen_source_id)
-                    if not raw_records:
-                        st.info("No raw evidence records recorded in venue_evidence.db for this place.")
-                    else:
-                        st.caption(f"Found {len(raw_records)} append-only evidence record(s). Preserved separately from catalog rebuilds.")
-                        raw_table = []
-                        for r in raw_records:
-                            raw_table.append({
-                                "Evidence ID": r.evidence_id,
-                                "Field": r.field_name,
-                                "Source Type": r.source_type.value,
-                                "Checked Date": r.checked_date.isoformat(),
-                                "Visitor Scope": r.visitor_scope,
-                                "Raw Value": r.raw_value,
-                                "Source URL": r.source_url
-                            })
-                        st.dataframe(pd.DataFrame(raw_table), use_container_width=True, hide_index=True)
-
-            # Source Provenance and Attribution Footer
-            st.markdown("---")
-            st.markdown("""
-            <div style="font-size: 0.80rem; color: #5c5852; line-height: 1.6;">
-                <strong>Dataset Provenance &amp; Attribution Obligations:</strong><br>
-                &bull; <strong>Settlements:</strong> UNECE UN/LOCODE (Public Domain, United Nations Economic Commission for Europe) &middot; Location Code Directory for India.<br>
-                &bull; <strong>Cultural Heritage:</strong> Wikidata &amp; UNESCO World Heritage Sites in India (Creative Commons CC0 1.0 Universal Public Domain Dedication).<br>
-                &bull; <strong>Administrative Boundary:</strong> ISO 3166-1 IND MultiPolygon GeoJSON (Open Database License ODbL / OpenStreetMap contributors).<br>
-                &bull; <strong>Integrity &amp; Status:</strong> All source records checksummed with SHA-256. Opening hours, entry fees, and accessibility default to <code>UNKNOWN</code> without primary source verification.
-            </div>
-            """, unsafe_allow_html=True)
+                s_work = s_work[s_mask]
+            if s_work.empty:
+                st.warning(f"0 settlements match '{settle_q}' in karnataka_real_settlements.csv (unindexed != nonexistent).")
+            else:
+                row_lim = int(st.session_state.get("table_page_size", 25))
+                if len(s_work) > row_lim:
+                    st.caption(f"Showing {row_lim} of {len(s_work)} indexed settlements (density set in Settings).")
+                    s_work = s_work.head(row_lim)
+                st.dataframe(
+                    s_work[["settlement_id", "name", "settlement_type", "district", "source_name"]].rename(
+                        columns={
+                            "settlement_id": "ID",
+                            "name": "Settlement",
+                            "settlement_type": "Type",
+                            "district": "District",
+                            "source_name": "Source",
+                        }
+                    ),
+                    use_container_width=True,
+                    hide_index=True,
+                )
 
 
 
@@ -1479,118 +1112,179 @@ elif view_mode == "Discover":
 elif view_mode == "Planner":
     render_section_banner(
         section_key="planner",
-        title_html="Build a <em>Cultural Day</em>",
-        subtitle="Generate feasible day plans using recorded directed walking and driving legs from the study travel matrix.",
-        kicker="02 / DETERMINISTIC ITINERARY ENGINE",
+        title_html="Build a Karnataka <em>Cultural Day</em>",
+        subtitle="Generate fastest vs. most cultural itineraries across Bengaluru, Gokarna, Hampi, and Mysuru using recorded travel legs.",
+        kicker="02 / DETERMINISTIC KARNATAKA DAY PLANNER",
     )
 
     tab_synth_planner, tab_legacy_planner = st.tabs([
-        "Synthetic Day Planner (45 Study Cities)",
+        "Karnataka Day Planner (4 Cities)",
         "Real-Place Planner (Conditional)"
     ])
 
     with tab_synth_planner:
-        cities = get_study_cities()
+        all_study = get_study_cities()
+        cities = [c for c in all_study if c.get("state") == "Karnataka"] or all_study
         c_names = [c["name"] for c in cities]
 
-        # Quick Benchmark Hubs & Presets
+        def _freeze_plan_snapshot(
+            city_val: str,
+            date_iso_val: str,
+            start_val: str,
+            win_val: float,
+            bud_val: float,
+            stops_val: int,
+            mode_val: str,
+            sf_val: bool,
+            cats_val: list[str],
+            fixture_label: str = "",
+        ) -> None:
+            try:
+                computed = _run_planner_pair_cached(
+                    city_name=city_val,
+                    visit_date=date_iso_val,
+                    start_time=start_val,
+                    max_duration_hours=win_val,
+                    budget_inr=bud_val,
+                    target_stops=int(stops_val),
+                    transport_mode=mode_val,
+                    step_free_only=sf_val,
+                    preferred_categories=tuple(cats_val or ()),
+                )
+            except ValueError as err:
+                st.error(f"Input validation error: {err}")
+                computed = {"fastest": None, "most_cultural": None}
+            st.session_state["plan_snapshot"] = {
+                "city": city_val,
+                "visit_date": date_iso_val,
+                "start_time": start_val,
+                "window_hours": win_val,
+                "budget_inr": bud_val,
+                "target_stops": int(stops_val),
+                "transport_mode": mode_val,
+                "step_free_only": sf_val,
+                "preferred_categories": list(cats_val or ()),
+                "plans": computed,
+                "is_default_fixture": bool(fixture_label),
+                "fixture_label": fixture_label,
+                "stale": False,
+            }
+
         def _on_planner_hub_pick():
             picked = st.session_state.get("pills_planner_hub")
             if not picked:
                 return
-            if "Jaipur" in picked:
-                p_target = "Jaipur"
-                b_target = 1000.0
-            elif "Agra" in picked:
-                p_target = "Agra"
-                b_target = 2000.0
-            else:
-                p_target = "New Delhi" if picked == "Delhi" else picked
-                b_target = float(st.session_state.get("form_p_budget", 1000.0))
-            st.session_state["form_p_city"] = p_target
-            st.session_state["p_city"] = p_target
-            st.session_state["form_p_budget"] = b_target
-            st.session_state["p_budget"] = b_target
+            p_target = picked.split(" ")[0]
+            if p_target in c_names:
+                st.session_state["form_p_city"] = p_target
+                st.session_state["p_city"] = p_target
+                st.session_state["form_p_window"] = 8.0
+                st.session_state["p_window"] = 8.0
+                st.session_state["form_p_budget"] = 2000.0
+                st.session_state["p_budget"] = 2000.0
+                _freeze_plan_snapshot(
+                    p_target,
+                    _next_sat.isoformat(),
+                    "09:00",
+                    8.0,
+                    2000.0,
+                    int(st.session_state.get("form_p_stops", 3)),
+                    str(st.session_state.get("form_p_mode", "cab")),
+                    bool(st.session_state.get("form_p_step_free", False)),
+                    list(st.session_state.get("form_p_pref_cats", [])),
+                )
 
-        def _load_jaipur_baseline_planner():
-            st.session_state["form_p_city"] = "Jaipur"
-            st.session_state["form_p_date"] = date(2026, 8, 29)
-            st.session_state["form_p_start"] = "09:00"
-            st.session_state["form_p_window"] = 6.0
-            st.session_state["form_p_budget"] = 1000.0
-            st.session_state["form_p_stops"] = 3
-            st.session_state["form_p_mode"] = "cab"
-            st.session_state["form_p_step_free"] = False
-            st.session_state["form_p_pref_cats"] = []
-            st.session_state["p_city"] = "Jaipur"
-            st.session_state["p_date"] = date(2026, 8, 29)
-            st.session_state["p_start"] = "09:00"
-            st.session_state["p_window"] = 6.0
-            st.session_state["p_budget"] = 1000.0
-            st.session_state["p_stops"] = 3
-            st.session_state["p_mode"] = "cab"
-            st.session_state["p_step_free"] = False
-            st.session_state["p_pref_cats"] = []
+        # Default upcoming Saturday >= today so planner never initializes to a past date
+        from datetime import timedelta
+        _today = date.today()
+        _days_until_sat = (5 - _today.weekday()) % 7
+        _next_sat = _today + timedelta(days=_days_until_sat if _days_until_sat > 0 else 7)
 
-        def _load_agra_preset_planner():
-            st.session_state["form_p_city"] = "Agra"
-            st.session_state["form_p_date"] = date(2026, 8, 29)
+        def _load_hampi_preset_planner():
+            st.session_state["form_p_city"] = "Hampi"
+            st.session_state["form_p_date"] = _next_sat
             st.session_state["form_p_start"] = "09:00"
             st.session_state["form_p_window"] = 8.0
             st.session_state["form_p_budget"] = 2000.0
             st.session_state["form_p_stops"] = 3
             st.session_state["form_p_mode"] = "cab"
             st.session_state["form_p_step_free"] = False
-            st.session_state["form_p_pref_cats"] = ["heritage", "museum"]
-            st.session_state["p_city"] = "Agra"
-            st.session_state["p_date"] = date(2026, 8, 29)
+            st.session_state["form_p_pref_cats"] = ["heritage", "religious"]
+            st.session_state["p_city"] = "Hampi"
+            st.session_state["p_date"] = _next_sat
             st.session_state["p_start"] = "09:00"
             st.session_state["p_window"] = 8.0
             st.session_state["p_budget"] = 2000.0
             st.session_state["p_stops"] = 3
             st.session_state["p_mode"] = "cab"
             st.session_state["p_step_free"] = False
-            st.session_state["p_pref_cats"] = ["heritage", "museum"]
+            st.session_state["p_pref_cats"] = ["heritage", "religious"]
+            _freeze_plan_snapshot("Hampi", _next_sat.isoformat(), "09:00", 8.0, 2000.0, 3, "cab", False, ["heritage", "religious"], fixture_label="FIXED HAMPI PRESET")
 
-        st.markdown("**Quick Benchmark Hubs & Presets (Instant 1-Click Load):**")
-        quick_plan_hubs = ["Jaipur (Baseline Spec)", "Agra (Cultural Preset)", "Delhi", "Mumbai", "Varanasi", "Kochi", "Bengaluru"]
+        def _load_mysuru_preset_planner():
+            st.session_state["form_p_city"] = "Mysuru"
+            st.session_state["form_p_date"] = _next_sat
+            st.session_state["form_p_start"] = "09:00"
+            st.session_state["form_p_window"] = 8.0
+            st.session_state["form_p_budget"] = 2000.0
+            st.session_state["form_p_stops"] = 3
+            st.session_state["form_p_mode"] = "cab"
+            st.session_state["form_p_step_free"] = False
+            st.session_state["form_p_pref_cats"] = ["heritage", "food"]
+            st.session_state["p_city"] = "Mysuru"
+            st.session_state["p_date"] = _next_sat
+            st.session_state["p_start"] = "09:00"
+            st.session_state["p_window"] = 8.0
+            st.session_state["p_budget"] = 2000.0
+            st.session_state["p_stops"] = 3
+            st.session_state["p_mode"] = "cab"
+            st.session_state["p_step_free"] = False
+            st.session_state["p_pref_cats"] = ["heritage", "food"]
+            _freeze_plan_snapshot("Mysuru", _next_sat.isoformat(), "09:00", 8.0, 2000.0, 3, "cab", False, ["heritage", "food"], fixture_label="FIXED MYSURU PRESET")
+
+        st.markdown("**Karnataka Cities & Fixed Cultural Presets (1-Click Load):**")
+        quick_plan_hubs = ["Hampi (Heritage)", "Mysuru (Palace)", "Bengaluru", "Gokarna"]
         st.pills(
-            "Quick Benchmark Hubs",
+            "Quick Karnataka Hubs",
             quick_plan_hubs,
             key="pills_planner_hub",
             on_change=_on_planner_hub_pick,
             label_visibility="collapsed",
         )
 
-        st.markdown("**Named Planning Presets:**")
-        preset_cols = st.columns([1.5, 1.5, 5])
+        preset_cols = st.columns([1.4, 1.4, 5])
         with preset_cols[0]:
-            st.button("Load Jaipur Baseline", key="btn_preset_jaipur", on_click=_load_jaipur_baseline_planner)
+            st.button("Load Hampi Cultural Preset", key="btn_preset_hampi", on_click=_load_hampi_preset_planner)
         with preset_cols[1]:
-            st.button("Load Agra Cultural Preset", key="btn_preset_agra", on_click=_load_agra_preset_planner)
+            st.button("Load Mysuru Palace Preset", key="btn_preset_mysuru", on_click=_load_mysuru_preset_planner)
+
+        def_planner_city = st.session_state.get("default_city", "Hampi")
+        if def_planner_city not in c_names:
+            def_planner_city = "Hampi" if "Hampi" in c_names else c_names[0]
+        if st.session_state.get("form_p_city") not in c_names:
+            st.session_state["form_p_city"] = def_planner_city
 
         # Input Controls - Row 1
         p_col1, p_col2, p_col3, p_col4, p_col5, p_col6 = st.columns([1.4, 1.2, 1.1, 1.0, 1.1, 0.9])
-        cur_city = st.session_state.get("p_city", "Jaipur")
-        city_idx = c_names.index(cur_city) if cur_city in c_names else 0
-
         with p_col1:
-            p_city = st.selectbox("Study City", c_names, index=city_idx, key="form_p_city")
+            p_city = st.selectbox("Karnataka City", c_names, key="form_p_city")
         with p_col2:
+            if st.session_state.get("p_date") and st.session_state["p_date"] < _today:
+                st.session_state["p_date"] = _next_sat
             p_date_val = st.date_input(
                 "Visit Date (Local TZ)",
-                value=st.session_state.get("p_date", date(2026, 8, 29)),
-                min_value=date(2025, 1, 1),
-                max_value=date(2027, 12, 31),
+                value=st.session_state.get("p_date", _next_sat),
+                min_value=_today,
+                max_value=date(2028, 12, 31),
                 key="form_p_date",
-                help="Date affects day-of-week closure checks according to the study city's local timezone (Asia/Kolkata, UTC+05:30)."
+                help="Upcoming visit date used for day-of-week closure checks in Asia/Kolkata (UTC+05:30)."
             )
         with p_col3:
             p_start_str = st.text_input("Start Time (24h)", st.session_state.get("p_start", "09:00"), key="form_p_start")
         with p_col4:
-            p_window = st.number_input("Window (h)", min_value=1.0, max_value=12.0, value=st.session_state.get("p_window", 6.0), step=0.5, key="form_p_window")
+            p_window = st.number_input("Window (h)", min_value=1.0, max_value=12.0, value=st.session_state.get("p_window", 8.0), step=0.5, key="form_p_window")
         with p_col5:
-            p_budget = st.number_input("Budget (INR)", min_value=100.0, max_value=5000.0, value=st.session_state.get("p_budget", 1000.0), step=50.0, key="form_p_budget")
+            p_budget = st.number_input("Budget (INR)", min_value=100.0, max_value=5000.0, value=st.session_state.get("p_budget", 2000.0), step=50.0, key="form_p_budget")
         with p_col6:
             p_stops = st.number_input("Stops", min_value=2, max_value=4, value=st.session_state.get("p_stops", 3), step=1, key="form_p_stops")
 
@@ -1601,7 +1295,7 @@ elif view_mode == "Planner":
             cur_mode = st.session_state.get("p_mode", "cab")
             mode_idx = mode_opts.index(cur_mode) if cur_mode in mode_opts else 0
             p_mode = st.selectbox("Transport Mode (Hard Constraint)", mode_opts, index=mode_idx, key="form_p_mode",
-                                  help="Strictly matches directed rows in poi_travel_matrix. Does not infer reverse legs.")
+                                  help="Strictly matches directed rows in karnataka_travel_matrix. Does not infer reverse legs.")
         with pref_r2:
             p_step_free = st.checkbox("Step-Free at Stop Only (Hard Constraint)",
                                       value=st.session_state.get("p_step_free", False),
@@ -1617,7 +1311,7 @@ elif view_mode == "Planner":
 
         p_date_iso = p_date_val.isoformat() if isinstance(p_date_val, (date, datetime)) else str(p_date_val)
 
-        # Handle plan generation and stable state snapshot
+        # Handle frozen input snapshot & explicit stale-result warning after edits
         parsed_start = parse_time_to_minutes(p_start_str)
         if parsed_start is None:
             st.warning(
@@ -1631,56 +1325,18 @@ elif view_mode == "Planner":
                 fastest_plan = None
                 cultural_plan = None
         else:
-            # Recompute on click or if input parameters differ from snapshot or snapshot missing
-            should_compute = gen_clicked or ("plan_snapshot" not in st.session_state)
-            if not should_compute:
-                snap = st.session_state["plan_snapshot"]
-                if (snap.get("city") != p_city or
-                    snap.get("visit_date") != p_date_iso or
-                    snap.get("start_time") != p_start_str or
-                    snap.get("window_hours") != p_window or
-                    snap.get("budget_inr") != p_budget or
-                    snap.get("target_stops") != int(p_stops) or
-                    snap.get("transport_mode") != p_mode or
-                    snap.get("step_free_only") != p_step_free or
-                    snap.get("preferred_categories") != p_pref_cats):
-                    should_compute = True
-
-            if should_compute:
-                try:
-                    plans = _run_planner_pair_cached(
-                        city_name=p_city,
-                        visit_date=p_date_iso,
-                        start_time=p_start_str,
-                        max_duration_hours=p_window,
-                        budget_inr=p_budget,
-                        target_stops=int(p_stops),
-                        transport_mode=p_mode,
-                        step_free_only=p_step_free,
-                        preferred_categories=tuple(p_pref_cats or ()),
-                    )
-                except ValueError as err:
-                    st.error(f"Input validation error: {err}")
-                    plans = {"fastest": None, "most_cultural": None}
-
-                is_fixture = (p_city == "Jaipur" and p_date_iso == "2026-08-29" and p_start_str == "09:00" and
-                              p_window == 6.0 and p_budget == 1000.0 and int(p_stops) == 3 and
-                              p_mode == "cab" and not p_step_free and not p_pref_cats)
-                st.session_state["plan_snapshot"] = {
-                    "city": p_city,
-                    "visit_date": p_date_iso,
-                    "start_time": p_start_str,
-                    "window_hours": p_window,
-                    "budget_inr": p_budget,
-                    "target_stops": int(p_stops),
-                    "transport_mode": p_mode,
-                    "step_free_only": p_step_free,
-                    "preferred_categories": p_pref_cats,
-                    "plans": plans,
-                    "is_default_fixture": is_fixture,
-                    "stale": False,
-                }
-                # Also synchronize working state
+            if "plan_snapshot" not in st.session_state or st.session_state["plan_snapshot"].get("city") not in c_names or gen_clicked:
+                _freeze_plan_snapshot(
+                    p_city,
+                    p_date_iso,
+                    p_start_str,
+                    p_window,
+                    p_budget,
+                    int(p_stops),
+                    p_mode,
+                    p_step_free,
+                    list(p_pref_cats or ()),
+                )
                 st.session_state["p_city"] = p_city
                 st.session_state["p_date"] = p_date_val
                 st.session_state["p_start"] = p_start_str
@@ -1690,9 +1346,34 @@ elif view_mode == "Planner":
                 st.session_state["p_mode"] = p_mode
                 st.session_state["p_step_free"] = p_step_free
                 st.session_state["p_pref_cats"] = p_pref_cats
+            else:
+                snap = st.session_state["plan_snapshot"]
+                inputs_differ = (
+                    snap.get("city") != p_city
+                    or snap.get("visit_date") != p_date_iso
+                    or snap.get("start_time") != p_start_str
+                    or snap.get("window_hours") != p_window
+                    or snap.get("budget_inr") != p_budget
+                    or snap.get("target_stops") != int(p_stops)
+                    or snap.get("transport_mode") != p_mode
+                    or snap.get("step_free_only") != p_step_free
+                    or list(snap.get("preferred_categories") or []) != list(p_pref_cats or [])
+                )
+                snap["stale"] = bool(inputs_differ)
 
-            fastest_plan = st.session_state["plan_snapshot"]["plans"].get("fastest")
-            cultural_plan = st.session_state["plan_snapshot"]["plans"].get("most_cultural")
+            snap_cur = st.session_state["plan_snapshot"]
+            if snap_cur.get("stale"):
+                st.warning(
+                    "Stale Snapshot Notice: Form inputs changed since the frozen snapshot below was calculated "
+                    f"({snap_cur.get('city')} · {snap_cur.get('visit_date')} · {snap_cur.get('start_time')} · "
+                    f"INR {float(snap_cur.get('budget_inr', 0)):,.0f} · {snap_cur.get('transport_mode')}). "
+                    "Click 'Generate Plans' to recalculate."
+                )
+            elif snap_cur.get("fixture_label"):
+                st.info(f"Active Snapshot: **{snap_cur['fixture_label']}** (explicitly labeled study preset).")
+
+            fastest_plan = snap_cur["plans"].get("fastest")
+            cultural_plan = snap_cur["plans"].get("most_cultural")
 
         if fastest_plan is None and cultural_plan is None:
             weekday_name = p_date_val.strftime("%A") if isinstance(p_date_val, (date, datetime)) else "selected date"
@@ -1716,9 +1397,9 @@ elif view_mode == "Planner":
                 )
 
             st.markdown("---")
-            c_plan1, c_plan2 = st.columns(2)
+            c_plan1, c_plan2 = st.columns(2, gap="large")
 
-            with c_plan1:
+            with c_plan1, st.container(border=True):
                 st.markdown("""
                 <div style="background: #ffffff; border: 1px solid #b6afa3; border-top: 4px solid #365376; padding: 18px 22px;">
                     <div style="display: flex; justify-content: space-between; align-items: baseline;">
@@ -1739,17 +1420,18 @@ elif view_mode == "Planner":
                 for s in fastest_plan.stops:
                     badge = "[Cultural]" if s.is_cultural else "[Other]"
                     cond_note = f" [CONDITIONAL: {s.hours_status}]" if s.hours_status != "EXACT_VERIFIED" else ""
+                    fee_txt = f"INR {float(s.entry_fee):.2f}" if s.entry_fee is not None else "Unknown"
                     st.markdown(f"**{s.arrival_time} - {s.visit_end_time}** : **{s.name}** {badge}{cond_note}")
-                    st.caption(f"Visit: {s.duration_minutes} min | Fee: INR {s.entry_fee:.2f} | Access: {s.accessibility} | POI ID: `{s.poi_id}`")
+                    st.caption(f"Visit: {s.duration_minutes} min | Fee: {fee_txt} | Access: {s.accessibility} | POI ID: `{s.poi_id}`")
                     if s.stop_index <= len(fastest_plan.legs):
                         l = fastest_plan.legs[s.stop_index - 1]
-                        st.markdown(f"&nbsp;&nbsp;&nbsp;&nbsp;↳ Transit Leg (`{l.matrix_id}`): {l.travel_minutes} min ({l.distance_km} km via {l.mode}, INR {l.cost_inr:.2f}) | Est. Carbon: {l.carbon_kg:.3f} kg")
+                        st.markdown(f"&nbsp;&nbsp;&nbsp;&nbsp;↳ Directed Leg `{l.matrix_id}` ({l.origin_name} &rarr; {l.destination_name}): {l.travel_minutes} min ({l.distance_km} km via {l.mode}, INR {l.cost_inr:.2f}) | Est. Carbon: {l.carbon_kg:.3f} kg")
 
                 # Paired Spatial Sequence Map for Plan A
                 st.markdown("**Paired Spatial Sequence View (Plan A):**")
                 render_plan_spatial_map(fastest_plan, "Plan A (Fastest)", line_color="#365376")
 
-            with c_plan2:
+            with c_plan2, st.container(border=True):
                 cultural_gain = cultural_plan.cultural_stops_count - fastest_plan.cultural_stops_count
                 gain_label = f"+{cultural_gain} cultural stop{'s' if cultural_gain > 1 else ''}" if cultural_gain > 0 else "Optimal Cultural"
 
@@ -1773,11 +1455,12 @@ elif view_mode == "Planner":
                 for s in cultural_plan.stops:
                     badge = "[Cultural]" if s.is_cultural else "[Other]"
                     cond_note = f" [CONDITIONAL: {s.hours_status}]" if s.hours_status != "EXACT_VERIFIED" else ""
+                    fee_txt = f"INR {float(s.entry_fee):.2f}" if s.entry_fee is not None else "Unknown"
                     st.markdown(f"**{s.arrival_time} - {s.visit_end_time}** : **{s.name}** {badge}{cond_note}")
-                    st.caption(f"Visit: {s.duration_minutes} min | Fee: INR {s.entry_fee:.2f} | Access: {s.accessibility} | POI ID: `{s.poi_id}`")
+                    st.caption(f"Visit: {s.duration_minutes} min | Fee: {fee_txt} | Access: {s.accessibility} | POI ID: `{s.poi_id}`")
                     if s.stop_index <= len(cultural_plan.legs):
                         l = cultural_plan.legs[s.stop_index - 1]
-                        st.markdown(f"&nbsp;&nbsp;&nbsp;&nbsp;↳ Transit Leg (`{l.matrix_id}`): {l.travel_minutes} min ({l.distance_km} km via {l.mode}, INR {l.cost_inr:.2f}) | Est. Carbon: {l.carbon_kg:.3f} kg")
+                        st.markdown(f"&nbsp;&nbsp;&nbsp;&nbsp;↳ Directed Leg `{l.matrix_id}` ({l.origin_name} &rarr; {l.destination_name}): {l.travel_minutes} min ({l.distance_km} km via {l.mode}, INR {l.cost_inr:.2f}) | Est. Carbon: {l.carbon_kg:.3f} kg")
 
                 # Paired Spatial Sequence Map for Plan B
                 st.markdown("**Paired Spatial Sequence View (Plan B):**")
@@ -1838,6 +1521,7 @@ elif view_mode == "Planner":
             st.plotly_chart(fig_time, use_container_width=True)
 
             def _go_to_compare_from_planner():
+                st.session_state["active_view"] = "compare"
                 st.query_params["view"] = "compare"
 
             st.markdown("<br>", unsafe_allow_html=True)
@@ -1881,19 +1565,16 @@ elif view_mode == "Planner":
 
             if real_plan_mode == "Example Place Pairs":
                 pilot_hub_options = {
-                    "Badami & Aihole (Karnataka - South Heritage)": ["WD:Q825236", "WD:Q3517553"],
-                    "Agra Heritage Circuit (Uttar Pradesh - North)": ["WD:Q9141", "WD:Q171857"],
-                    "Delhi Historic Monuments (Delhi - North)": ["WD:Q187635", "WD:Q189648"],
-                    "Sivasagar Ahom Heritage (Assam - Non-Metro North-East)": ["OSM:way/458786992", "OSM:way/155294111"],
+                    "Badami & Aihole (Karnataka - Heritage Pair)": ["WD:Q825236", "WD:Q3517553"],
                 }
-                chosen_hub_key = st.selectbox("Select Pilot Hub", list(pilot_hub_options.keys()), key="real_pilot_hub_select")
+                chosen_hub_key = st.selectbox("Select Karnataka Heritage Pair", list(pilot_hub_options.keys()), key="real_pilot_hub_select")
                 rp_selected_ids = pilot_hub_options[chosen_hub_key]
 
             elif real_plan_mode == "Search by Settlement Name":
-                settle_search = st.text_input("Enter Settlement Name", value="Badami", key="real_plan_settle_input").strip()
+                settle_search = st.text_input("Enter Karnataka Settlement Name", value="Badami", key="real_plan_settle_input").strip()
                 if _ensure_real_catalog_db():
                     cat_store_inst = RealCatalogStore(REAL_CATALOG_DB)
-                    found_settles = cat_store_inst.search_settlements(settle_search) if settle_search else []
+                    found_settles = [s for s in (cat_store_inst.search_settlements(settle_search) if settle_search else []) if getattr(s, "state", "") == "Karnataka"]
                 else:
                     found_settles = []
                 if found_settles:
@@ -1901,11 +1582,11 @@ elif view_mode == "Planner":
                     picked_s = st.selectbox("Choose Matching Settlement", list(settle_map.keys()), key="real_plan_settle_pick")
                     rp_settlement_id = settle_map[picked_s]
                 else:
-                    st.caption("No matching settlements found in current catalog extract.")
+                    st.caption("No matching Karnataka settlements found in current catalog extract.")
 
             else:  # Custom Real Place IDs
                 custom_ids_input = st.text_area(
-                    "Enter Source IDs (comma-separated)",
+                    "Enter Karnataka Source IDs (comma-separated)",
                     value="WD:Q825236, WD:Q3517553",
                     key="real_plan_custom_ids"
                 )
@@ -1913,7 +1594,7 @@ elif view_mode == "Planner":
 
             st.markdown("<br>", unsafe_allow_html=True)
             st.markdown("**2. Trip Schedule & Traveler Profile:**")
-            rp_date = st.date_input("Visit Date", value=date(2026, 11, 10), key="real_plan_date")
+            rp_date = st.date_input("Visit Date", value=_next_sat, min_value=_today, key="real_plan_date")
 
             c_time1, c_time2 = st.columns(2)
             with c_time1:
@@ -2063,103 +1744,177 @@ elif view_mode == "Compare":
     render_section_banner(
         section_key="compare",
         title_html="Compare Fastest vs Most Cultural Plans",
-        subtitle="Direct side-by-side trade-off evaluation: time saved versus cultural heritage representation gained.",
-        kicker="03 / DUAL-OBJECTIVE PLAN COMPARISON",
+        subtitle="Direct side-by-side trade-off evaluation across Karnataka cities: time saved versus cultural heritage gained.",
+        kicker="03 / DUAL-OBJECTIVE KARNATAKA COMPARISON",
     )
 
-    # Consume snapshot from Planner or default to specification Jaipur benchmark fixture
-    submitted_snap = st.session_state.get("plan_snapshot")
-    submitted_city = submitted_snap.get("city", "Jaipur") if submitted_snap else "Jaipur"
-    is_submitted_custom = submitted_snap is not None and not submitted_snap.get("is_default_fixture", False)
+    all_study_cities = [c for c in get_study_cities() if c.get("state") == "Karnataka"] or get_study_cities()
+    all_city_names = [c["name"] for c in all_study_cities]
 
-    # Let user toggle between active submitted plan (e.g. Agra) and standard Jaipur fixture
-    if is_submitted_custom:
-        cmp_choice = st.radio(
-            "Select Comparison Subject:",
-            [
-                f"Active Generated Plan: {submitted_city} ({submitted_snap.get('target_stops', 3)} stops, INR {submitted_snap.get('budget_inr', 1000):,.0f}, {submitted_snap.get('transport_mode', 'cab')})",
-                "Standard Jaipur Benchmark Fixture (207 min / INR 585.46 / 1.806 kg CO2)"
-            ],
-            index=0,
-            horizontal=True,
-            key="cmp_subject_radio"
+    from datetime import timedelta
+    _cmp_today = date.today()
+    _cmp_days = (5 - _cmp_today.weekday()) % 7
+    _default_cmp_date = (_cmp_today + timedelta(days=_cmp_days if _cmp_days > 0 else 7)).isoformat()
+
+    if st.session_state.get("plan_snapshot") is None or st.session_state["plan_snapshot"].get("city") not in all_city_names:
+        default_cmp = "Hampi" if "Hampi" in all_city_names else all_city_names[0]
+        hampi_plans = _run_planner_pair_cached(
+            city_name=default_cmp,
+            visit_date=_default_cmp_date,
+            start_time="09:00",
+            max_duration_hours=8.0,
+            budget_inr=2000.0,
+            target_stops=3,
+            transport_mode="cab",
+            step_free_only=False,
+            preferred_categories=(),
         )
-        if "Standard Jaipur Benchmark" in cmp_choice:
-            jaipur_plans = _run_planner_pair_cached(
-                city_name="Jaipur",
-                visit_date="2026-08-29",
-                start_time="09:00",
-                max_duration_hours=6.0,
-                budget_inr=1000.0,
-                target_stops=3,
-                transport_mode="cab",
-                step_free_only=False,
-                preferred_categories=(),
-            )
-            snapshot = {
-                "city": "Jaipur",
-                "visit_date": "2026-08-29",
-                "start_time": "09:00",
-                "window_hours": 6.0,
-                "budget_inr": 1000.0,
-                "target_stops": 3,
-                "transport_mode": "cab",
-                "step_free_only": False,
-                "preferred_categories": [],
-                "plans": jaipur_plans,
-                "is_default_fixture": True,
-                "stale": False,
-            }
-        else:
-            snapshot = submitted_snap
-    else:
-        if submitted_snap is None:
-            jaipur_plans = _run_planner_pair_cached(
-                city_name="Jaipur",
-                visit_date="2026-08-29",
-                start_time="09:00",
-                max_duration_hours=6.0,
-                budget_inr=1000.0,
-                target_stops=3,
-                transport_mode="cab",
-                step_free_only=False,
-                preferred_categories=(),
-            )
-            snapshot = {
-                "city": "Jaipur",
-                "visit_date": "2026-08-29",
-                "start_time": "09:00",
-                "window_hours": 6.0,
-                "budget_inr": 1000.0,
-                "target_stops": 3,
-                "transport_mode": "cab",
-                "step_free_only": False,
-                "preferred_categories": [],
-                "plans": jaipur_plans,
-                "is_default_fixture": True,
-                "stale": False,
-            }
-            st.session_state["plan_snapshot"] = snapshot
-        else:
-            snapshot = submitted_snap
+        st.session_state["plan_snapshot"] = {
+            "city": default_cmp,
+            "visit_date": _default_cmp_date,
+            "start_time": "09:00",
+            "window_hours": 8.0,
+            "budget_inr": 2000.0,
+            "target_stops": 3,
+            "transport_mode": "cab",
+            "step_free_only": False,
+            "preferred_categories": [],
+            "plans": hampi_plans,
+            "is_default_fixture": False,
+            "stale": False,
+        }
 
+    def run_compare_recalc(
+        target_city: str,
+        v_date: str = _default_cmp_date,
+        start: str = "09:00",
+        win: float = 8.0,
+        bud: float = 2000.0,
+        stops: int = 3,
+        mode: str = "cab",
+    ):
+        new_plans = _run_planner_pair_cached(
+            city_name=target_city,
+            visit_date=v_date,
+            start_time=start,
+            max_duration_hours=win,
+            budget_inr=bud,
+            target_stops=stops,
+            transport_mode=mode,
+            step_free_only=False,
+            preferred_categories=(),
+        )
+        st.session_state["plan_snapshot"] = {
+            "city": target_city,
+            "visit_date": v_date,
+            "start_time": start,
+            "window_hours": win,
+            "budget_inr": bud,
+            "target_stops": stops,
+            "transport_mode": mode,
+            "step_free_only": False,
+            "preferred_categories": [],
+            "plans": new_plans,
+            "is_default_fixture": False,
+            "stale": False,
+        }
+
+    def on_cmp_city_dropdown_change():
+        chosen_city = st.session_state.get("compare_city_select")
+        if chosen_city:
+            run_compare_recalc(chosen_city)
+
+    def on_cmp_hub_pill_change():
+        picked = st.session_state.get("pills_compare_hub")
+        if not picked:
+            return
+        target_cmp = picked.split(" ")[0]
+        if target_cmp in all_city_names:
+            st.session_state["compare_city_select"] = target_cmp
+            run_compare_recalc(target_cmp)
+
+    st.markdown("**Quick Karnataka Hubs (1-Click Comparison):**")
+    quick_cmp_hubs = ["Hampi", "Mysuru", "Bengaluru", "Gokarna"]
+    st.pills(
+        "Quick Karnataka Hubs",
+        quick_cmp_hubs,
+        key="pills_compare_hub",
+        on_change=on_cmp_hub_pill_change,
+        label_visibility="collapsed",
+    )
+
+    cur_snap_city = st.session_state["plan_snapshot"].get("city", "Hampi")
+    if st.session_state.get("compare_city_select") not in all_city_names:
+        st.session_state["compare_city_select"] = cur_snap_city if cur_snap_city in all_city_names else all_city_names[0]
+
+    ctrl_c1, ctrl_c2, ctrl_c3, ctrl_c4 = st.columns([1.5, 1.0, 1.0, 1.0], vertical_alignment="bottom")
+    with ctrl_c1:
+        selected_cmp_city = st.selectbox("Select Karnataka City", all_city_names, key="compare_city_select", on_change=on_cmp_city_dropdown_change)
+    with ctrl_c2:
+        st.button(
+            "Recalculate",
+            key="btn_run_compare_city",
+            use_container_width=True,
+            on_click=lambda: run_compare_recalc(st.session_state.get("compare_city_select", selected_cmp_city)),
+        )
+    with ctrl_c3:
+        st.button(
+            "Hampi Preset",
+            key="btn_load_hampi_preset_cmp",
+            use_container_width=True,
+            on_click=lambda: (
+                st.session_state.__setitem__("compare_city_select", "Hampi"),
+                run_compare_recalc("Hampi"),
+                st.session_state["plan_snapshot"].__setitem__("is_default_fixture", True),
+                st.session_state["plan_snapshot"].__setitem__("fixture_label", "FIXED HAMPI PRESET"),
+            ),
+        )
+    with ctrl_c4:
+        st.button(
+            "Mysuru Preset",
+            key="btn_load_mysuru_preset_cmp",
+            use_container_width=True,
+            on_click=lambda: (
+                st.session_state.__setitem__("compare_city_select", "Mysuru"),
+                run_compare_recalc("Mysuru"),
+                st.session_state["plan_snapshot"].__setitem__("is_default_fixture", True),
+                st.session_state["plan_snapshot"].__setitem__("fixture_label", "FIXED MYSURU PRESET"),
+            ),
+        )
+
+    snapshot = st.session_state["plan_snapshot"]
     plans = snapshot.get("plans", {})
     fastest = plans.get("fastest")
     cultural = plans.get("most_cultural")
-    cmp_city = snapshot.get("city", "Jaipur")
+    cmp_city = snapshot.get("city", "Hampi")
     is_fixture = snapshot.get("is_default_fixture", False)
+
+    if snapshot.get("stale"):
+        st.warning(
+            "Stale Snapshot Notice: Planner form inputs were edited without recalculating. "
+            "Comparison below displays the last frozen snapshot — click 'Recalculate' or return to Planner to update."
+        )
 
     if fastest is None and cultural is None:
         st.warning(
             f"Infeasible Plan Comparison: No feasible {snapshot.get('target_stops', 3)}-stop itinerary found for {cmp_city} "
-            f"under the submitted budget INR {snapshot.get('budget_inr', 1000):,.2f}, duration {snapshot.get('window_hours', 6.0)} hours, "
+            f"under budget INR {snapshot.get('budget_inr', 2000):,.2f}, duration {snapshot.get('window_hours', 8.0)} hours, "
             f"and mode '{snapshot.get('transport_mode', 'cab')}'."
         )
-        st.markdown('''
-        <a href="?view=planner" target="_self" class="cr-button" style="display: inline-block; padding: 8px 16px; text-decoration: none; margin: 12px 0;">
-            &larr; Return to Planner to Adjust Parameters
-        </a>
-        ''', unsafe_allow_html=True)
+        inf_c1, inf_c2 = st.columns([1.4, 1.4])
+        with inf_c1:
+            st.button(
+                f"Try Higher Budget (INR 2,500 / 8h) for {cmp_city}",
+                key="cmp_relax_budget_btn",
+                type="primary",
+                on_click=lambda: run_compare_recalc(cmp_city, win=8.0, bud=2500.0, stops=3),
+            )
+        with inf_c2:
+            st.button(
+                "Return to Planner to Adjust Parameters",
+                key="cmp_back_to_planner",
+                on_click=lambda: (st.session_state.__setitem__("active_view", "planner"), st.query_params.__setitem__("view", "planner")),
+            )
     elif fastest and cultural:
         time_diff = cultural.elapsed_minutes - fastest.elapsed_minutes
         cost_diff = cultural.total_cost_inr - fastest.total_cost_inr
@@ -2169,116 +1924,19 @@ elif view_mode == "Compare":
         # Check for identical route
         is_same_route = ([s.poi_id for s in fastest.stops] == [s.poi_id for s in cultural.stops])
 
-        # Interactive City Selector and Benchmark Presets for Dynamic Comparison
-        all_study_cities = get_study_cities()
-        all_city_names = [c["name"] for c in all_study_cities]
-        current_city_idx = all_city_names.index(cmp_city) if cmp_city in all_city_names else 0
-
-        st.markdown("""
-        <div style="background: #ffffff; border: 1px solid #b6afa3; border-top: 3px solid #982b32; padding: 14px 18px; margin-bottom: 20px;">
-            <div style="font-weight: bold; color: #292925; font-size: 0.88rem; margin-bottom: 6px;">
-                Interactive Evaluation Controls &middot; Switch City or Benchmark
-            </div>
-            <div style="font-size: 0.82rem; color: #5c5852;">
-                Compare Plan A vs Plan B trade-offs dynamically for any study city, or test named syllabus benchmark fixtures.
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-
-        def run_compare_recalc(target_city: str, v_date: str = "2026-08-29", start: str = "09:00",
-                               win: float = 6.0, bud: float = 1000.0, stops: int = 3, mode: str = "cab"):
-            new_plans = _run_planner_pair_cached(
-                city_name=target_city,
-                visit_date=v_date,
-                start_time=start,
-                max_duration_hours=win,
-                budget_inr=bud,
-                target_stops=stops,
-                transport_mode=mode,
-                step_free_only=False,
-                preferred_categories=(),
-            )
-            is_fix = (target_city == "Jaipur" and v_date == "2026-08-29" and start == "09:00" and
-                      win == 6.0 and bud == 1000.0 and stops == 3 and mode == "cab")
-            st.session_state["plan_snapshot"] = {
-                "city": target_city,
-                "visit_date": v_date,
-                "start_time": start,
-                "window_hours": win,
-                "budget_inr": bud,
-                "target_stops": stops,
-                "transport_mode": mode,
-                "step_free_only": False,
-                "preferred_categories": [],
-                "plans": new_plans,
-                "is_default_fixture": is_fix,
-                "stale": False
-            }
-
-        def on_cmp_city_dropdown_change():
-            chosen_city = st.session_state.get("compare_city_select")
-            if chosen_city:
-                run_compare_recalc(chosen_city)
-
-        def on_cmp_hub_pill_change():
-            picked = st.session_state.get("pills_compare_hub")
-            if not picked:
-                return
-            if "Jaipur" in picked:
-                target_cmp = "Jaipur"
-            elif picked == "Delhi":
-                target_cmp = "New Delhi"
-            else:
-                target_cmp = picked
-            st.session_state["compare_city_select"] = target_cmp
-            run_compare_recalc(target_cmp)
-
-        def on_cmp_jaipur_baseline():
-            st.session_state["compare_city_select"] = "Jaipur"
-            run_compare_recalc("Jaipur")
-
-        def on_cmp_agra_preset():
-            st.session_state["compare_city_select"] = "Agra"
-            run_compare_recalc("Agra", win=9.0, bud=1500.0, stops=4)
-
-        st.markdown("**Quick Benchmark Hubs (Instant 1-Click Comparison):**")
-        quick_cmp_hubs = ["Jaipur (Spec Baseline)", "Delhi", "Varanasi", "Mumbai", "Kochi", "Agra", "Bengaluru"]
-        st.pills(
-            "Quick Benchmark Hubs",
-            quick_cmp_hubs,
-            key="pills_compare_hub",
-            on_change=on_cmp_hub_pill_change,
-            label_visibility="collapsed",
-        )
-
-        ctrl_c1, ctrl_c2, ctrl_c3, ctrl_c4 = st.columns([1.6, 1.2, 1.3, 1.3], vertical_alignment="bottom")
-        with ctrl_c1:
-            selected_cmp_city = st.selectbox("Select Study City to Compare", all_city_names, index=current_city_idx, key="compare_city_select", on_change=on_cmp_city_dropdown_change)
-        with ctrl_c2:
-            st.button(
-                f"Recalculate {selected_cmp_city}",
-                key="btn_run_compare_city",
-                on_click=lambda: run_compare_recalc(st.session_state.get("compare_city_select", selected_cmp_city)),
-            )
-        with ctrl_c3:
-            st.button("Load Jaipur Baseline", key="btn_load_jaipur_baseline_cmp", on_click=on_cmp_jaipur_baseline)
-        with ctrl_c4:
-            st.button("Load Agra Preset (4 Stops)", key="btn_load_agra_preset_cmp", on_click=on_cmp_agra_preset)
-
         # Context header
         if is_fixture:
-            banner_title = "Specification Baseline Trade-Off Summary"
-            banner_badge = "JAIPUR BENCHMARK FIXTURE"
-            banner_sub = f"Jaipur Saturday ({snapshot.get('visit_date', '2026-08-29')}) &middot; 09:00 &middot; 6 hours &middot; INR 1,000 budget &middot; 3 stops &middot; Cab"
+            banner_title = f"Fixed Study Preset Trade-Off Summary: {cmp_city}"
+            banner_badge = snapshot.get("fixture_label", "FIXED KARNATAKA PRESET")
         else:
-            banner_title = f"Submitted Plan Trade-Off Summary: {cmp_city}"
-            banner_badge = "USER SUBMITTED SNAPSHOT"
-            banner_sub = (
-                f"{cmp_city} &middot; Date: {snapshot.get('visit_date', '2026-08-29')} &middot; "
-                f"Start: {snapshot.get('start_time', '09:00')} &middot; Window: {snapshot.get('window_hours', 6.0)}h &middot; "
-                f"Budget: INR {snapshot.get('budget_inr', 1000):,.2f} &middot; {snapshot.get('target_stops', 3)} stops &middot; "
-                f"Mode: {snapshot.get('transport_mode', 'cab')}"
-            )
+            banner_title = f"Frozen Snapshot Trade-Off Summary: {cmp_city}"
+            banner_badge = "FROZEN PLANNER SNAPSHOT"
+        banner_sub = (
+            f"{cmp_city} &middot; Date: {snapshot.get('visit_date', _default_cmp_date)} &middot; "
+            f"Start: {snapshot.get('start_time', '09:00')} &middot; Window: {snapshot.get('window_hours', 8.0)}h &middot; "
+            f"Budget: INR {snapshot.get('budget_inr', 2000):,.2f} &middot; {snapshot.get('target_stops', 3)} stops &middot; "
+            f"Mode: {snapshot.get('transport_mode', 'cab')}"
+        )
 
         st.markdown(f"""
         <div style="background: var(--panel); border: 1.5px solid var(--line); border-left: 4px solid var(--oxblood); padding: 14px 18px; margin-bottom: 20px;">
@@ -2378,8 +2036,8 @@ elif view_mode == "Compare":
         apply_editorial_chart_theme(fig_cmp_bar)
         st.plotly_chart(fig_cmp_bar, use_container_width=True)
 
-        cmp_col1, cmp_col2 = st.columns(2)
-        with cmp_col1:
+        cmp_col1, cmp_col2 = st.columns(2, gap="large")
+        with cmp_col1, st.container(border=True):
             st.subheader("Plan A: Fastest Plan Details")
             st.markdown(f"- **Elapsed Time**: {fastest.elapsed_formatted} ({fastest.elapsed_minutes} min)")
             st.markdown(f"- **Cultural Stops**: {fastest.cultural_stops_count} of {fastest.total_stops_count}")
@@ -2398,7 +2056,7 @@ elif view_mode == "Compare":
                 "Wait (m)": s.wait_minutes,
                 "Depart": s.visit_end_time,
                 "Duration": f"{s.duration_minutes}m",
-                "Fee (INR)": float(s.entry_fee),
+                "Fee (INR)": float(s.entry_fee) if s.entry_fee is not None else "Unknown",
                 "Hours Status": s.hours_status,
                 "Accessibility": s.accessibility
             } for s in fastest.stops])
@@ -2420,7 +2078,7 @@ elif view_mode == "Compare":
             } for l in fastest.legs])
             st.dataframe(f_legs_df, hide_index=True, use_container_width=True)
 
-        with cmp_col2:
+        with cmp_col2, st.container(border=True):
             st.subheader("Plan B: Most Cultural Plan Details")
             st.markdown(f"- **Elapsed Time**: {cultural.elapsed_formatted} ({cultural.elapsed_minutes} min)")
             st.markdown(f"- **Cultural Stops**: {cultural.cultural_stops_count} of {cultural.total_stops_count}")
@@ -2439,7 +2097,7 @@ elif view_mode == "Compare":
                 "Wait (m)": s.wait_minutes,
                 "Depart": s.visit_end_time,
                 "Duration": f"{s.duration_minutes}m",
-                "Fee (INR)": float(s.entry_fee),
+                "Fee (INR)": float(s.entry_fee) if s.entry_fee is not None else "Unknown",
                 "Hours Status": s.hours_status,
                 "Accessibility": s.accessibility
             } for s in cultural.stops])
@@ -2498,1114 +2156,9 @@ elif view_mode == "Insights":
 # SCREEN 6: DEV LAB
 # ==============================================================================
 elif view_mode == "DEV Lab":
-    # Keep the audited DEV Lab workflow below active.  The newer teaching UI
-    # was stopping execution here, which hid the existing reconciliation,
-    # matching, price-tier, and city-category analysis views used by the AAT.
-    pass
+    render_devlab_screen()
 
-    render_section_banner(
-        section_key="devlab",
-        title_html="DEV Lab <em>Teaching Workbench</em>",
-        subtitle="Inspect raw tables, run guided transformations, test bounded read-only SQL, and explore statistical distributions.",
-        kicker="06 / EVALUATOR WORKBENCH · SYLLABUS UNITS 1-5",
-    )
 
-    # Academic Workflow Interactive Banner
-    st.markdown("""
-    <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-left: 5px solid #982b32; padding: 18px 24px; margin-bottom: 16px; box-shadow: 2px 2px 0 rgba(41,41,37,0.04);">
-        <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
-            <div style="font-family: Georgia, serif; font-size: 1.15rem; font-weight: bold; color: #292925;">
-                What You Can Do Here &middot; 6-Step Evaluator Workbench
-            </div>
-            <a href="?view=datasets" target="_self" style="font-size: 0.84rem; color: #982b32; text-decoration: none; font-weight: bold;">
-                &larr; Inspect Full 24-Table Dataset Catalog
-            </a>
-        </div>
-        <p style="font-size: 0.86rem; color: #5c5852; margin: 8px 0 12px; line-height: 1.55;">
-            The DEV Lab is an interactive teaching workbench covering Syllabus Units 1&ndash;5.
-            Follow the guided research path below to inspect schema grains, execute type-safe pandas derivations, run bounded SQL queries, and audit outer-join set partitions.
-        </p>
-        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.78rem; font-weight: bold; text-transform: uppercase;">
-            <a href="?view=datasets" target="_self" style="background: #eee3a6; padding: 5px 10px; border: 1px solid #dfd6a8; color: #982b32; text-decoration: none;">1. Select in Catalog &rarr;</a>
-            <span style="color: #736f66; padding: 4px 2px;">&rarr;</span>
-            <span style="background: #ffffff; padding: 5px 10px; border: 1px solid #b6afa3; color: #292925;">2. Inspect (Tab 1)</span>
-            <span style="color: #736f66; padding: 4px 2px;">&rarr;</span>
-            <span style="background: #ffffff; padding: 5px 10px; border: 1px solid #b6afa3; color: #292925;">3. Transform (Tab 2)</span>
-            <span style="color: #736f66; padding: 4px 2px;">&rarr;</span>
-            <span style="background: #ffffff; padding: 5px 10px; border: 1px solid #b6afa3; color: #292925;">4. Compare (Tab 4)</span>
-            <span style="color: #736f66; padding: 4px 2px;">&rarr;</span>
-            <span style="background: #ffffff; padding: 5px 10px; border: 1px solid #b6afa3; color: #292925;">5. Chart (Tab 4)</span>
-            <span style="color: #736f66; padding: 4px 2px;">&rarr;</span>
-            <span style="background: #ffffff; padding: 5px 10px; border: 1px solid #b6afa3; color: #292925;">6. Explain & Export (Tabs 3 &amp; 5)</span>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-    # ----------------------------------------------------------------------
-    # Compact chapter workspace. The legacy tab implementation remains below
-    # as a reference, but is intentionally bypassed so the teaching flow stays
-    # focused: choose a chapter, choose inputs, edit code, run, inspect output.
-    # ----------------------------------------------------------------------
-    chapter_labels = [
-        "01 · Profile",
-        "02 · Transform",
-        "03 · Query",
-        "04 · Visualise",
-        "05 · Explain",
-    ]
-    chapter = st.pills(
-        "DEV Lab chapters",
-        chapter_labels,
-        default=st.session_state.get("devlab_chapter", chapter_labels[0]),
-        key="devlab_chapter_pills",
-        label_visibility="collapsed",
-    ) or chapter_labels[0]
-    st.session_state["devlab_chapter"] = chapter
-
-    st.markdown(
-        """
-        <style>
-        .devlab-chapter-note { background:#fffdfa; border:1px solid #d8cdbd; border-left:4px solid #982b32; padding:10px 14px; margin:8px 0 16px; color:#5c5852; font-size:.86rem; }
-        div[data-testid='stTextArea'] textarea { font-family:'Cascadia Code','SFMono-Regular',monospace; font-size:.82rem; line-height:1.5; background:#292925; color:#f7f3e9; border:1px solid #544f48; }
-        </style>
-        <div class='devlab-chapter-note'><strong>Learning loop</strong> &nbsp; Choose a dataset or task, edit the code, then run it to see the output update.</div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    _devlab_catalog = load_study_catalog()
-    _devlab_tables = sorted(_devlab_catalog.tables.keys())
-    _devlab_karnataka_dir = Path(__file__).resolve().parent / "karnataka_data"
-    _devlab_karnataka_files = sorted(
-        [p for p in _devlab_karnataka_dir.glob("karnataka_*") if p.suffix.lower() in {".csv", ".json"}],
-        key=lambda p: p.name,
-    )
-    _devlab_karnataka_options = {
-        f"Karnataka · {p.stem.removeprefix('karnataka_').replace('_', ' ').title()}": p
-        for p in _devlab_karnataka_files
-    }
-    _devlab_canonical_options = {f"Study catalog · {name}": name for name in _devlab_tables}
-    _devlab_sources = {**_devlab_karnataka_options, **_devlab_canonical_options}
-    _devlab_default = next(
-        (label for label, path in _devlab_karnataka_options.items() if path.stem == "karnataka_attractions_poi"),
-        next(iter(_devlab_sources), ""),
-    )
-    _devlab_dataset = st.selectbox(
-        "Dataset",
-        list(_devlab_sources),
-        index=list(_devlab_sources).index(st.session_state.get("devlab_dataset", _devlab_default)) if st.session_state.get("devlab_dataset", _devlab_default) in _devlab_sources else 0,
-        key="devlab_dataset",
-    )
-    _devlab_is_karnataka = _devlab_dataset in _devlab_karnataka_options
-    if _devlab_is_karnataka:
-        _devlab_path = _devlab_sources[_devlab_dataset]
-        if _devlab_path.suffix.lower() == ".json":
-            _devlab_loaded = json.loads(_devlab_path.read_text(encoding="utf-8"))
-            _devlab_df = pd.json_normalize(_devlab_loaded if isinstance(_devlab_loaded, list) else _devlab_loaded.get("data", _devlab_loaded))
-        else:
-            _devlab_df = pd.read_csv(_devlab_path)
-        _devlab_df = _devlab_df.head(100).copy()
-        _devlab_profile = None
-    else:
-        _devlab_table_name = _devlab_sources[_devlab_dataset]
-        _devlab_profile = get_table_profile(_devlab_table_name, sample_limit=100)
-        _devlab_df = _devlab_profile.sample_df.copy() if _devlab_profile else pd.DataFrame()
-    _devlab_columns = list(_devlab_df.columns)
-
-    _devlab_numeric = [c for c in _devlab_columns if pd.api.types.is_numeric_dtype(_devlab_df[c])]
-    _devlab_categorical = [c for c in _devlab_columns if not pd.api.types.is_numeric_dtype(_devlab_df[c])]
-    _chart_x = _devlab_numeric[0] if _devlab_numeric else (_devlab_columns[0] if _devlab_columns else "")
-    _chart_y = _devlab_numeric[1] if len(_devlab_numeric) > 1 else _chart_x
-    if chapter.startswith("01"):
-        _devlab_action = "Preview rows"
-        _devlab_code = "result = df.head(12)"
-        _devlab_presets = [("Preview first rows", _devlab_code), ("Show last rows", "result = df.tail(12)"), ("Show columns", "result = pd.DataFrame({'column': list(df.columns), 'dtype': [str(t) for t in df.dtypes]})")]
-        st.markdown("#### Dataset summary")
-        _summary_cols = st.columns(4)
-        _summary_cols[0].metric("Rows", f"{len(_devlab_df):,}")
-        _summary_cols[1].metric("Columns", f"{len(_devlab_columns):,}")
-        _summary_cols[2].metric("Numeric", f"{len(_devlab_numeric):,}")
-        _summary_cols[3].metric("Missing cells", f"{int(_devlab_df.isna().sum().sum()):,}")
-        st.caption(f"Selected: {_devlab_dataset}. The examples below are safe starting points for explaining the table.")
-    elif chapter.startswith("02"):
-        _devlab_action = st.pills("Transformation", ["Filter rows", "Group and count", "Sort rows"], default="Filter rows", key="devlab_transform_action", label_visibility="collapsed") or "Filter rows"
-        if _devlab_action == "Filter rows":
-            _numeric_col = _devlab_numeric[0] if _devlab_numeric else (_devlab_columns[0] if _devlab_columns else "")
-            _devlab_code = f"result = df[df[{_numeric_col!r}] >= df[{_numeric_col!r}].median()].head(25)" if _numeric_col else "result = df.head(25)"
-        elif _devlab_action == "Group and count":
-            _group_col = next((c for c in ["poi_category", "city_name", "interaction_type", "status"] if c in _devlab_columns), _devlab_columns[0] if _devlab_columns else "")
-            _devlab_code = f"result = df.groupby({_group_col!r}, dropna=False).size().reset_index(name='count')" if _group_col else "result = df.head(25)"
-        else:
-            _sort_col = _devlab_columns[0] if _devlab_columns else ""
-            _devlab_code = f"result = df.sort_values({_sort_col!r}).head(25)" if _sort_col else "result = df.head(25)"
-        _devlab_presets = [("Filter by median", _devlab_code), ("Remove missing rows", "result = df.dropna().head(25)"), ("Keep useful columns", f"result = df[{_devlab_columns[:3]!r}].head(25)" if _devlab_columns else "result = df.head(25)")]
-    elif chapter.startswith("03"):
-        _devlab_action = st.pills("Query preset", ["Top rows", "Count by first column", "Missing values"], default="Top rows", key="devlab_query_action", label_visibility="collapsed") or "Top rows"
-        if _devlab_is_karnataka:
-            _devlab_code = "result = df.head(12)" if _devlab_action == "Top rows" else "result = pd.DataFrame({'row_count': [len(df)]})" if _devlab_action == "Count by first column" else "result = df.isna().sum().reset_index(name='missing_count')"
-        else:
-            _devlab_code = "SELECT * FROM data LIMIT 12" if _devlab_action == "Top rows" else "SELECT COUNT(*) AS row_count FROM data" if _devlab_action == "Count by first column" else "SELECT * FROM data LIMIT 12"
-        _devlab_presets = [("Top 12 records", _devlab_code), ("Count rows", "result = pd.DataFrame({'row_count': [len(df)]})"), ("Missing values", "result = df.isna().sum().reset_index(name='missing_count')")]
-    elif chapter.startswith("04"):
-        if {"start_date", "event_id"}.issubset(_devlab_columns):
-            _devlab_visual_options = ["Festivals by month", "Footfall by city", "Ticketed vs free"]
-        elif {"popularity_score", "value_score"}.issubset(_devlab_columns):
-            _devlab_visual_options = ["Places by city", "Popularity vs value", "Entry cost by category"]
-        elif {"occurred_at", "interaction_type"}.issubset(_devlab_columns):
-            _devlab_visual_options = ["Interactions by month", "Interactions by city", "Actions by type"]
-        elif {"city_name", "expected_footfall"}.issubset(_devlab_columns):
-            _devlab_visual_options = ["Footfall by city"]
-        else:
-            _devlab_visual_options = ["Histogram", "Bar chart", "Scatter plot", "Box plot"]
-        _devlab_action = st.pills("Chart recipe", _devlab_visual_options, default=_devlab_visual_options[0], key="devlab_visual_action", label_visibility="collapsed") or _devlab_visual_options[0]
-        if _devlab_action == "Festivals by month":
-            _devlab_code = "work = df.copy()\nwork['month'] = pd.to_datetime(work['start_date']).dt.month_name()\nresult = work.groupby('month').size().reset_index(name='festival_count')"
-        elif _devlab_action == "Footfall by city":
-            _devlab_code = "result = df.groupby('city_name', dropna=False)['expected_footfall'].sum().reset_index().sort_values('expected_footfall', ascending=False)"
-        elif _devlab_action == "Ticketed vs free":
-            _devlab_code = "result = df.groupby('is_ticketed', dropna=False).size().reset_index(name='festival_count')"
-        elif _devlab_action == "Places by city":
-            _devlab_code = "result = df.groupby('city_name', dropna=False).size().reset_index(name='place_count').sort_values('place_count', ascending=False)"
-        elif _devlab_action == "Popularity vs value":
-            _devlab_code = "result = df[['popularity_score', 'value_score', 'poi_category']].dropna()"
-        elif _devlab_action == "Entry cost by category":
-            _devlab_code = "result = df.groupby('poi_category', dropna=False)['entry_cost'].mean().reset_index(name='average_entry_cost').sort_values('average_entry_cost', ascending=False)"
-        elif _devlab_action == "Interactions by month":
-            _devlab_code = "work = df.copy()\nwork['month'] = pd.to_datetime(work['occurred_at']).dt.month_name()\nresult = work.groupby('month').size().reset_index(name='interaction_count')"
-        elif _devlab_action == "Interactions by city":
-            _devlab_code = "result = df.groupby('city_name', dropna=False).size().reset_index(name='interaction_count').sort_values('interaction_count', ascending=False)"
-        elif _devlab_action == "Actions by type":
-            _devlab_code = "result = df.groupby('interaction_type', dropna=False).size().reset_index(name='interaction_count').sort_values('interaction_count', ascending=False)"
-        else:
-            _devlab_code = f"result = df[{[_chart_x]!r}].dropna()" if _chart_x else "result = df.head(12)"
-        _devlab_presets = [("Chart selected field", _devlab_code), ("Summary statistics", "result = df.describe(include='all').transpose().reset_index()"), ("Value counts", f"result = df[{_devlab_columns[0]!r}].value_counts().reset_index(name='count')" if _devlab_columns else "result = df.head(12)")]
-    else:
-        _devlab_action = st.pills("Explanation", ["Schema", "Quality checks", "Teaching notes"], default="Schema", key="devlab_explain_action", label_visibility="collapsed") or "Schema"
-        _devlab_code = "result = pd.DataFrame({'field': list(df.columns), 'dtype': [str(t) for t in df.dtypes], 'missing': [int(v) for v in df.isna().sum()]})" if _devlab_action == "Schema" else "result = pd.DataFrame({'field': list(df.columns), 'missing': [int(v) for v in df.isna().sum()], 'unique': [int(v) for v in df.nunique(dropna=False)]})" if _devlab_action == "Quality checks" else "result = pd.DataFrame({'lesson': ['df.head() previews rows', 'df.groupby() aggregates categories', 'df.isna() finds missing values']})"
-        _devlab_presets = [("Explain the schema", _devlab_code), ("Check data quality", "result = pd.DataFrame({'field': list(df.columns), 'missing': [int(v) for v in df.isna().sum()], 'unique': [int(v) for v in df.nunique(dropna=False)]})"), ("Show teaching notes", "result = pd.DataFrame({'lesson': ['df.head() previews rows', 'df.groupby() aggregates categories', 'df.isna() finds missing values']})")]
-
-    # Recipe library: keep many examples available without putting every code
-    # block on the page at once. The selected recipe is loaded into the editor.
-    _devlab_recipe_library = {
-        "01": [
-            ("Preview first rows", "result = df.head(12)"),
-            ("Preview last rows", "result = df.tail(12)"),
-            ("List columns and types", "result = pd.DataFrame({'column': list(df.columns), 'dtype': [str(t) for t in df.dtypes]})"),
-            ("Count missing values", "result = df.isna().sum().reset_index(name='missing_count')"),
-            ("Count unique values", "result = df.nunique(dropna=False).reset_index(name='unique_count')"),
-            ("Describe numeric fields", "result = df.describe().transpose().reset_index()"),
-        ],
-        "02": [
-            ("Filter by median", _devlab_code),
-            ("Remove missing rows", "result = df.dropna().head(25)"),
-            ("Keep first columns", f"result = df[{_devlab_columns[:3]!r}].head(25)" if _devlab_columns else "result = df.head(25)"),
-            ("Sort ascending", f"result = df.sort_values({_devlab_columns[0]!r}).head(25)" if _devlab_columns else "result = df.head(25)"),
-            ("Remove duplicates", "result = df.drop_duplicates().head(25)"),
-            ("Group and count", f"result = df.groupby({_devlab_columns[0]!r}, dropna=False).size().reset_index(name='count')" if _devlab_columns else "result = df.head(25)"),
-        ],
-        "03": [
-            ("Show top rows", "result = df.head(12)"),
-            ("Count rows", "result = pd.DataFrame({'row_count': [len(df)]})"),
-            ("Find missing values", "result = df.isna().sum().reset_index(name='missing_count')"),
-            ("Find duplicate rows", "result = pd.DataFrame({'duplicate_rows': [int(df.duplicated().sum())]})"),
-            ("Select numeric fields", f"result = df[{_devlab_numeric!r}].head(25)" if _devlab_numeric else "result = df.head(25)"),
-        ],
-        "04": [
-            ("Histogram", f"result = df[{[_chart_x]!r}].dropna()" if _chart_x else "result = df.head(12)"),
-            ("Bar chart data", f"result = df[{_devlab_columns[0]!r}].value_counts().reset_index(name='count')" if _devlab_columns else "result = df.head(12)"),
-            ("Scatter data", f"result = df[{_devlab_numeric[:2]!r}].dropna()" if len(_devlab_numeric) >= 2 else "result = df.head(12)"),
-            ("Box plot data", f"result = df[{_devlab_numeric[:1]!r}].dropna()" if _devlab_numeric else "result = df.head(12)"),
-            ("Summary statistics", "result = df.describe(include='all').transpose().reset_index()"),
-        ],
-        "05": [
-            ("Explain the schema", "result = pd.DataFrame({'field': list(df.columns), 'dtype': [str(t) for t in df.dtypes], 'missing': [int(v) for v in df.isna().sum()]})"),
-            ("Check data quality", "result = pd.DataFrame({'field': list(df.columns), 'missing': [int(v) for v in df.isna().sum()], 'unique': [int(v) for v in df.nunique(dropna=False)]})"),
-            ("Explain preview", "result = pd.DataFrame({'step': ['df.head(12)', 'Selects the first 12 records', 'Useful for checking the data shape']})"),
-            ("Explain grouping", "result = pd.DataFrame({'step': ['df.groupby(column)', 'Creates groups by a field', 'size() counts records in each group']})"),
-            ("Show teaching notes", "result = pd.DataFrame({'lesson': ['Inspect before transforming', 'Keep transformations reproducible', 'Visualise a meaningful question']})"),
-        ],
-    }
-    if chapter.startswith("04"):
-        _devlab_recipe_library["04"] = [
-            (_devlab_action, _devlab_code),
-            ("Summary statistics", "result = df.describe(include='all').transpose().reset_index()"),
-            ("Value counts", f"result = df[{_devlab_columns[0]!r}].value_counts().reset_index(name='count')" if _devlab_columns else "result = df.head(12)"),
-            ("Compare numeric fields", f"result = df[{_devlab_numeric[:2]!r}].dropna()" if len(_devlab_numeric) >= 2 else "result = df.head(12)"),
-        ]
-    _devlab_recipe_items = _devlab_recipe_library.get(chapter.split(' ')[0], _devlab_presets)
-
-    _devlab_editor_key = f"devlab_editor_{chapter.split(' ')[0]}"
-    _devlab_signature = f"{_devlab_dataset}|{chapter}|{_devlab_action}"
-    if st.session_state.get("devlab_last_signature") != _devlab_signature:
-        st.session_state[_devlab_editor_key] = _devlab_code
-        st.session_state.pop(f"devlab_output_{chapter.split(' ')[0]}", None)
-        st.session_state["devlab_last_signature"] = _devlab_signature
-    if _devlab_editor_key not in st.session_state:
-        st.session_state[_devlab_editor_key] = _devlab_code
-
-    _editor_col, _output_col = st.columns([1, 1], gap="large")
-    def _load_devlab_preset(preset_text, editor_key, chapter_key):
-        st.session_state[editor_key] = preset_text
-        st.session_state.pop(f"devlab_output_{chapter_key}", None)
-
-    with _editor_col:
-        st.markdown("#### Code editor")
-        st.caption("The editor is tied to the selected chapter and dataset.")
-        _edited_code = st.text_area("Editable code", key=_devlab_editor_key, height=300, label_visibility="collapsed")
-        _run_code = st.button("Run code", type="primary", key=f"devlab_run_{chapter.split(' ')[0]}", use_container_width=True)
-        st.markdown("#### Code recipe library")
-        st.caption("Search examples, click one to load its code, then edit or run it.")
-        _recipe_search = st.text_input("Search recipes", placeholder="Try: missing, group, chart, schema…", key=f"devlab_recipe_search_{chapter.split(' ')[0]}", label_visibility="collapsed")
-        _visible_recipes = [(label, code) for label, code in _devlab_recipe_items if not _recipe_search or _recipe_search.lower() in label.lower() or _recipe_search.lower() in code.lower()]
-        if not _visible_recipes:
-            st.info("No recipes match that search.")
-        _preset_cols = st.columns(2)
-        for _preset_idx, (_preset_label, _preset_text) in enumerate(_visible_recipes):
-            with _preset_cols[_preset_idx % 2]:
-                st.button(
-                    _preset_label,
-                    key=f"devlab_preset_{chapter.split(' ')[0]}_{_preset_idx}_{_preset_label}",
-                    use_container_width=True,
-                    on_click=_load_devlab_preset,
-                    args=(_preset_text, _devlab_editor_key, chapter.split(' ')[0]),
-                )
-    with _output_col:
-        st.markdown("#### Output")
-        if _run_code or f"devlab_output_{chapter.split(' ')[0]}" not in st.session_state:
-            try:
-                if chapter.startswith("03") and not _devlab_is_karnataka:
-                    _sandbox = ReadOnlySQLSandbox()
-                    _sql = _edited_code.replace("data", _devlab_dataset)
-                    _sql_result = _sandbox.execute_query(_sql)
-                    if not _sql_result.is_success:
-                        raise ValueError(_sql_result.error_message)
-                    st.session_state[f"devlab_output_{chapter.split(' ')[0]}"] = pd.DataFrame(_sql_result.rows, columns=_sql_result.columns)
-                else:
-                    import builtins as _py_builtins
-                    _safe_builtin_names = ["len", "int", "float", "str", "round", "min", "max", "sum", "list", "sorted"]
-                    _safe_builtins = {name: getattr(_py_builtins, name) for name in _safe_builtin_names}
-                    _scope = {"__builtins__": _safe_builtins, "df": _devlab_df, "pd": pd}
-                    _locals = {}
-                    exec(_edited_code, _scope, _locals)
-                    _result = _locals.get("result", _scope.get("result"))
-                    if _result is None:
-                        raise ValueError("Your code must assign a value to `result`.")
-                    if not isinstance(_result, pd.DataFrame):
-                        _result = pd.DataFrame({"result": [_result]})
-                    st.session_state[f"devlab_output_{chapter.split(' ')[0]}"] = _result
-            except Exception as _devlab_error:
-                st.session_state[f"devlab_output_{chapter.split(' ')[0]}"] = f"Error: {_devlab_error}"
-        _devlab_output = st.session_state.get(f"devlab_output_{chapter.split(' ')[0]}")
-        if isinstance(_devlab_output, str):
-            st.error(_devlab_output)
-        elif isinstance(_devlab_output, pd.DataFrame):
-            if chapter.startswith("04"):
-                try:
-                    if _devlab_action == "Popularity vs value" and {"popularity_score", "value_score"}.issubset(_devlab_output.columns):
-                        _fig = px.scatter(_devlab_output, x="popularity_score", y="value_score", color="poi_category" if "poi_category" in _devlab_output.columns else None, hover_data=["poi_category"] if "poi_category" in _devlab_output.columns else None, color_discrete_sequence=["#982b32", "#365376", "#b79d5b"])
-                    elif _devlab_action == "Histogram" and len(_devlab_output.columns):
-                        _fig = px.histogram(_devlab_output, x=_devlab_output.columns[0], color_discrete_sequence=["#982b32"])
-                    elif len(_devlab_output.columns) >= 2 and _devlab_action not in {"Box plot", "Summary statistics"}:
-                        _fig = px.bar(_devlab_output.head(25), x=_devlab_output.columns[0], y=_devlab_output.columns[1], color_discrete_sequence=["#365376"])
-                    elif _devlab_action == "Bar chart" and len(_devlab_output.columns):
-                        _counts = _devlab_output.iloc[:, 0].value_counts().head(20).rename_axis("value").reset_index(name="count")
-                        _fig = px.bar(_counts, x="value", y="count", color_discrete_sequence=["#365376"])
-                    elif _devlab_action == "Scatter plot" and len(_devlab_output.select_dtypes(include="number").columns) >= 2:
-                        _nums = list(_devlab_output.select_dtypes(include="number").columns[:2])
-                        _fig = px.scatter(_devlab_output, x=_nums[0], y=_nums[1], color_discrete_sequence=["#b79d5b"])
-                    elif _devlab_action == "Box plot" and len(_devlab_output.select_dtypes(include="number").columns):
-                        _fig = px.box(_devlab_output, y=_devlab_output.select_dtypes(include="number").columns[0], color_discrete_sequence=["#982b32"])
-                    else:
-                        _fig = None
-                    if _fig is not None:
-                        _fig.update_layout(height=300, margin=dict(l=20, r=20, t=35, b=35), paper_bgcolor="#fffdfa", plot_bgcolor="#fffdfa")
-                        st.plotly_chart(_fig, use_container_width=True, key=f"devlab_chart_{chapter.split(' ')[0]}")
-                except Exception as _chart_error:
-                    st.caption(f"Chart preview unavailable for this result: {_chart_error}")
-            st.dataframe(_devlab_output, hide_index=True, use_container_width=True, height=520)
-            st.caption(f"{len(_devlab_output):,} rows · {len(_devlab_output.columns):,} columns")
-
-    lab_t1, lab_t2, lab_t3, lab_t4, lab_t5 = st.tabs([
-        "1. Sources & Profiling",
-        "2. Guided Transforms",
-        "3. SQL Sandbox",
-        "4. Statistics & Graphs",
-        "5. Formulas & Syntax"
-    ])
-
-    # --------------------------------------------------------------------------
-    # TAB 1: Sources & Profiling
-    # --------------------------------------------------------------------------
-    with lab_t1:
-        st.subheader("1. Canonical 24-Table Study Catalog & Safe Profiler")
-        st.caption("Inspect natural grain, primary/foreign keys, null counts, and safe schema projections across all 24 study tables.")
-
-        cat = load_study_catalog()
-        c_m1, c_m2, c_m3, c_m4 = st.columns(4)
-        c_m1.metric("Canonical Tables", f"{len(cat.tables)}")
-        c_m2.metric("Total Reconciled Rows", f"{cat.metadata.total_rows:,}")
-        c_m3.metric("Verified Shared Tables", f"{len(cat.metadata.shared_tables)}", "Identical schema & data")
-        c_m4.metric("Indian Study Cities", "45", "country_code='IN'")
-
-        st.markdown("**Quick-Select Table Chips:**")
-        quick_tbls = ["trips", "activities_poi", "user_interactions", "events_festivals", "itineraries", "poi_travel_matrix"]
-
-        def _on_devlab_quick_table_pick():
-            picked = st.session_state.get("pills_quick_table_pick")
-            if picked:
-                st.session_state["devlab_tab1_table_select"] = picked
-
-        st.pills(
-            "Quick Table Pick",
-            quick_tbls,
-            key="pills_quick_table_pick",
-            on_change=_on_devlab_quick_table_pick,
-            label_visibility="collapsed",
-        )
-
-        tbl_names = sorted(list(cat.tables.keys()))
-        param_table = str(st.query_params.get("table", "")).strip()
-        default_tbl_idx = tbl_names.index(param_table) if param_table in tbl_names else tbl_names.index("activities_poi") if "activities_poi" in tbl_names else 0
-        selected_tbl = st.selectbox(
-            "Select Study Table to Profile",
-            tbl_names,
-            index=default_tbl_idx,
-            format_func=lambda x: f"{x} ({cat.tables[x].origin_pack} | {cat.tables[x].row_count:,} rows)",
-            key="devlab_tab1_table_select"
-        )
-
-        profile = get_table_profile(selected_tbl, sample_limit=st.session_state.get("table_page_size", 15))
-        if profile:
-            p_c1, p_c2 = st.columns([1.5, 2.5])
-            with p_c1:
-                st.markdown(f"""
-                <div style="background: #ffffff; border: 1px solid #b6afa3; padding: 14px 18px; margin-bottom: 12px;">
-                    <div style="font-family: Georgia, serif; font-size: 1.05rem; font-weight: bold; color: #292925;">
-                        Table Metadata: <code>{profile.table_name}</code>
-                    </div>
-                    <ul style="font-size: 0.84rem; color: #5c5852; margin: 8px 0 0 16px; padding: 0; line-height: 1.6;">
-                        <li><strong>Origin Pack:</strong> {profile.origin_pack}</li>
-                        <li><strong>Natural Grain:</strong> {profile.grain}</li>
-                        <li><strong>Total Rows:</strong> {profile.row_count:,}</li>
-                        <li><strong>Primary Key:</strong> {", ".join(profile.primary_key) if profile.primary_key else "None (implicit)"}</li>
-                        <li><strong>Foreign Keys:</strong> {", ".join(profile.foreign_keys) if profile.foreign_keys else "None"}</li>
-                        <li><strong>Safe Columns:</strong> {len(profile.safe_columns)} / {profile.column_count}</li>
-                    </ul>
-                </div>
-                """, unsafe_allow_html=True)
-
-            with p_c2:
-                schema_records = []
-                for col in profile.columns:
-                    schema_records.append({
-                        "Column": col,
-                        "Type": profile.column_types.get(col, "TEXT"),
-                        "Null Count": profile.null_counts.get(col, 0),
-                        "Safe Status": "Permitted" if col in profile.safe_columns else "Masked (Sensitive)"
-                    })
-                st.markdown("**Column Schema & Missingness:**")
-                st.dataframe(pd.DataFrame(schema_records), hide_index=True, use_container_width=True, height=180)
-
-            st.markdown(f"**Safe Data Preview (First {len(profile.sample_df)} Rows):**")
-            st.dataframe(profile.sample_df, hide_index=True, use_container_width=True)
-
-            e1, e2 = st.columns(2)
-            with e1:
-                csv_data = export_dataframe_to_csv(profile.sample_df)
-                st.download_button(
-                    f"Download {profile.table_name} Preview (CSV)",
-                    data=csv_data,
-                    file_name=f"study_{profile.table_name}_preview.csv",
-                    mime="text/csv",
-                    key=f"btn_dl_csv_{profile.table_name}"
-                )
-            with e2:
-                pq_data = export_dataframe_to_parquet(profile.sample_df)
-                st.download_button(
-                    f"Download {profile.table_name} Preview (Parquet)",
-                    data=pq_data,
-                    file_name=f"study_{profile.table_name}_preview.parquet",
-                    mime="application/octet-stream",
-                    key=f"btn_dl_pq_{profile.table_name}"
-                )
-
-    # --------------------------------------------------------------------------
-    # TAB 2: Guided Transforms
-    # --------------------------------------------------------------------------
-    with lab_t2:
-        st.subheader("2. Guided Data Transformations")
-        st.caption("Perform type-safe pandas operations: multi-table joins, price discretisation, split-apply-combine, and canonical outer joins.")
-
-        transform_options = [
-            "A. WanderMatch Telemetry Join (user_interactions & activities_poi)",
-            "B. Filter & Derive Categories (Price Discretisation)",
-            "C. Stop Aggregation (Split-Apply-Combine)",
-            "D. Pivot City × Category Matrix Reshape",
-            "E. Canonical Merge (Saved vs Planned Stops: 666 POIs)"
-        ]
-        param_tf = str(st.query_params.get("transform", "")).strip()
-        default_tf_idx = 0
-        if param_tf == "telemetry":
-            default_tf_idx = 0
-        elif param_tf == "filter":
-            default_tf_idx = 1
-        elif param_tf == "aggregate":
-            default_tf_idx = 2
-        elif param_tf == "pivot":
-            default_tf_idx = 3
-        elif param_tf == "merge":
-            default_tf_idx = 4
-
-        transform_mode = st.radio(
-            "Select Transformation Operation",
-            transform_options,
-            index=default_tf_idx,
-            horizontal=True,
-            key="dev_lab_tf_mode"
-        )
-
-        if "A. WanderMatch" in transform_mode:
-            st.markdown("**A. WanderMatch Telemetry Transformation (user_interactions & activities_poi Join):**")
-            st.caption("Demonstrates join semantics between WanderMatch telemetry events and SmartTrip attractions on entity_id = poi_id.")
-
-            tf_c1, tf_c2 = st.columns([1.5, 1.2])
-            with tf_c1:
-                action_filter = st.selectbox(
-                    "Filter by Telemetry Action Type",
-                    ["All Actions (8 Types)", "view", "click", "search", "like", "save", "dismiss", "share", "booking"],
-                    index=0,
-                    key="devlab_tab2_action_select"
-                )
-            with tf_c2:
-                cultural_only = st.checkbox("Cultural Attractions Only", value=False, key="devlab_tab2_cult_cb")
-
-            filter_types = None if action_filter.startswith("All") else [action_filter]
-            tf_df, tf_metrics, tf_snippet = transform_user_interactions(
-                interaction_types=filter_types,
-                cultural_only=cultural_only
-            )
-
-            tm1, tm2, tm3, tm4 = st.columns(4)
-            tm1.metric("1. Raw Interactions", f"{tf_metrics['raw_total']:,}", "WanderMatch pack")
-            tm2.metric("2. Matched India POIs", f"{tf_metrics['matched_count']:,}", f"{tf_metrics['matched_count']/tf_metrics['raw_total']:.1%}")
-            tm3.metric("3. Filtered Events", f"{tf_metrics['filtered_count']:,}", "Active selection")
-            tm4.metric("4. Cultural Events", f"{tf_metrics['cultural_count']:,}", "heritage/museum/religious/food")
-
-            # Plotly Action Distribution Bar Chart
-            if "interaction_type" in tf_df.columns and "total_interactions" in tf_df.columns:
-                max_act = int(tf_df["total_interactions"].max()) if not tf_df.empty else 1
-                fig_act_bar = px.bar(
-                    tf_df,
-                    x="interaction_type",
-                    y="total_interactions",
-                    text="total_interactions",
-                    title="Telemetry Action Breakdown",
-                    labels={"interaction_type": "Interaction Type", "total_interactions": "Total Interactions"},
-                    color_discrete_sequence=["#982b32"]
-                )
-                fig_act_bar.update_traces(texttemplate="%{text:,}", textposition="outside", cliponaxis=False)
-                fig_act_bar.update_layout(
-                    height=300,
-                    paper_bgcolor="#f7f3e9",
-                    plot_bgcolor="#ffffff",
-                    margin=dict(l=20, r=20, t=50, b=45),
-                    yaxis=dict(range=[0, max_act * 1.18], automargin=True),
-                    xaxis=dict(automargin=True),
-                )
-                apply_editorial_chart_theme(fig_act_bar)
-                st.plotly_chart(fig_act_bar, use_container_width=True)
-
-            st.markdown(f"**Transformed Telemetry Summary Table:**")
-            st.dataframe(tf_df, hide_index=True, use_container_width=True)
-
-            with st.expander("Inspect Reproducible pandas Join Pipeline"):
-                st.code(tf_snippet, language="python")
-
-            dl_c1, dl_c2 = st.columns(2)
-            with dl_c1:
-                st.download_button("Download Transformed Telemetry (CSV)", export_dataframe_to_csv(tf_df), "transformed_telemetry.csv", "text/csv", key="btn_tf_csv_t2")
-            with dl_c2:
-                st.download_button("Download Transformed Telemetry (Parquet)", export_dataframe_to_parquet(tf_df), "transformed_telemetry.parquet", "application/octet-stream", key="btn_tf_pq_t2")
-
-        elif "B. Filter" in transform_mode:
-            st.markdown("**B. Filter & Derive Categories (Price Discretisation with Separate Free Tier):**")
-            f_col1, f_col2, f_col3 = st.columns([1.5, 1.5, 1.0])
-            with f_col1:
-                cost_range = st.slider("Entry Cost Range (INR)", 0.0, 1000.0, (0.0, 500.0), step=25.0)
-            with f_col2:
-                cats = st.multiselect("Cultural Categories", ["heritage", "museum", "religious", "food", "entertainment", "nature"], default=["heritage", "museum", "religious", "food"])
-            with f_col3:
-                step_free = st.checkbox("Step-Free Only", value=False)
-
-            filtered_df, code_snippet = filter_and_derive_poi(
-                min_cost=cost_range[0],
-                max_cost=cost_range[1],
-                selected_categories=cats,
-                only_step_free=step_free
-            )
-
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Matching Attractions", f"{len(filtered_df)}")
-            m2.metric("Cultural Attractions", f"{int(filtered_df['is_cultural'].sum())}")
-            m3.metric("Free Attractions", f"{int((filtered_df['price_tier'] == 'Free (INR 0)').sum())}")
-            m4.metric("Avg Entry Cost", f"INR {filtered_df['entry_cost'].mean():.2f}" if len(filtered_df) > 0 else "N/A")
-
-            st.dataframe(filtered_df.head(50), hide_index=True, use_container_width=True)
-
-            if not filtered_df.empty:
-                st.markdown("**Price Category Distribution & City-Wise Category Pivot:**")
-                p_dist_c1, p_dist_c2 = st.columns([1.1, 1.3])
-                tier_order = ["Free (INR 0)", "Budget (1-100)", "Moderate (101-500)", "Premium (>500)"]
-                tier_counts = (
-                    filtered_df["price_tier"]
-                    .value_counts()
-                    .reindex(tier_order, fill_value=0)
-                    .reset_index()
-                )
-                tier_counts.columns = ["price_tier", "count"]
-                tier_counts["percent"] = (tier_counts["count"] / len(filtered_df) * 100).round(1)
-
-                with p_dist_c1:
-                    fig_tier = px.bar(
-                        tier_counts,
-                        x="price_tier",
-                        y="count",
-                        text="count",
-                        title="Price Category Distribution",
-                        color_discrete_sequence=["#982b32"],
-                    )
-                    fig_tier.update_layout(height=280, margin=dict(l=15, r=15, t=40, b=20))
-                    apply_editorial_chart_theme(fig_tier)
-                    st.plotly_chart(fig_tier, use_container_width=True)
-                    st.dataframe(tier_counts, hide_index=True, use_container_width=True)
-
-                with p_dist_c2:
-                    city_cat_pivot = pd.pivot_table(
-                        filtered_df,
-                        index="city_name",
-                        columns="poi_category",
-                        values="poi_id",
-                        aggfunc="count",
-                        fill_value=0,
-                    )
-                    st.markdown("**City-Wise Category Pivot Table (Filtered POIs):**")
-                    st.dataframe(city_cat_pivot, use_container_width=True, height=340)
-
-            with st.expander("Inspect Reproducible pandas Code Snippet"):
-                st.code(code_snippet, language="python")
-
-            dl_c1, dl_c2 = st.columns(2)
-            with dl_c1:
-                st.download_button("Download Filtered POIs (CSV)", export_dataframe_to_csv(filtered_df), "filtered_pois.csv", "text/csv", key="btn_tf_csv")
-            with dl_c2:
-                st.download_button("Download Filtered POIs (Parquet)", export_dataframe_to_parquet(filtered_df), "filtered_pois.parquet", "application/octet-stream", key="btn_tf_pq")
-
-        elif "C. Stop Aggregation" in transform_mode:
-            st.markdown("**C. Split-Apply-Combine Aggregation (Selected Planned Stops):**")
-            grp_by = st.selectbox("Group By Dimension", ["city_name", "poi_category", "accessibility"], index=0)
-            agg_df, code_snippet = groupby_aggregate_stops(grp_by)
-
-            st.dataframe(agg_df, hide_index=True, use_container_width=True)
-
-            with st.expander("Inspect Reproducible pandas Code Snippet"):
-                st.code(code_snippet, language="python")
-
-        elif "D. Pivot" in transform_mode:
-            st.markdown("**D. City × Category Matrix Reshape (45 Cities × 4 Categories):**")
-            pivot_df, long_df, code_snippet = pivot_city_category_matrix()
-
-            fig_hm = go.Figure(data=go.Heatmap(
-                z=pivot_df.values,
-                x=list(pivot_df.columns),
-                y=list(pivot_df.index),
-                text=pivot_df.values,
-                texttemplate="%{z}",
-                colorscale="Burg",
-                hoverongaps=False
-            ))
-            fig_hm.update_layout(
-                height=780,
-                paper_bgcolor="#f7f3e9",
-                margin=dict(l=20, r=20, t=55, b=35),
-                xaxis=dict(side="top", title="Cultural Category", automargin=True),
-                yaxis=dict(dtick=1, title="", automargin=True),
-            )
-            apply_editorial_chart_theme(fig_hm)
-            st.plotly_chart(fig_hm, use_container_width=True)
-
-            st.markdown("**Companion Wide Pivot Table:**")
-            st.dataframe(pivot_df, use_container_width=True)
-
-            with st.expander("Inspect Reversible Long-to-Wide Reshape Code"):
-                st.code(code_snippet, language="python")
-
-        elif "E. Canonical Merge" in transform_mode:
-            st.markdown("**E. Audited Full Outer Join (Saved POIs vs Planned Stops):**")
-            st.caption("Demonstrates strict set operations: 363 saved POIs outer-joined with 655 planned POIs without row inflation.")
-            m_res = compute_canonical_saved_planned_merge()
-
-            j1, j2, j3, j4 = st.columns(4)
-            j1.metric("Saved POIs (Left)", f"{m_res.saved_count}")
-            j2.metric("Planned POIs (Right)", f"{m_res.planned_count}")
-            j3.metric("Inner Join (Both)", f"{m_res.both_count}", "352 overlap")
-            j4.metric("Full Outer Join", f"{m_res.full_outer_count}", "666 distinct")
-
-            p_col1, p_col2, p_col3 = st.columns(3)
-            p_col1.metric("1. Overlap (Both Sets)", f"{m_res.both_count} POIs", "Inner join intersection")
-            p_col2.metric("2. Saved-Only POIs", f"{m_res.saved_only_count} POIs", "Telemetried but unselected")
-            p_col3.metric("3. Planned-Only POIs", f"{m_res.planned_only_count} POIs", "Itinerary stops without save")
-
-            st.dataframe(m_res.merged_df.head(100), hide_index=True, use_container_width=True)
-
-            c_c1, c_c2 = st.columns(2)
-            with c_c1:
-                st.download_button("Download 666 Outer Merge (CSV)", export_dataframe_to_csv(m_res.merged_df), "canonical_outer_merge_666.csv", "text/csv", key="btn_merge_csv")
-            with c_c2:
-                st.download_button("Download 666 Outer Merge (Parquet)", export_dataframe_to_parquet(m_res.merged_df), "canonical_outer_merge_666.parquet", "application/octet-stream", key="btn_merge_pq")
-
-    # --------------------------------------------------------------------------
-    # TAB 3: SQL Sandbox
-    # --------------------------------------------------------------------------
-    with lab_t3:
-        st.subheader("3. Bounded Read-Only SQL Sandbox")
-        st.caption("Execute read-only SQL queries under SQLite authorizer enforcement. Prohibits writes, DDL, PRAGMA, and ATTACH. Max 1500 chars, 500 rows.")
-
-        sandbox = ReadOnlySQLSandbox()
-        presets = {
-            "Top 5 Cities by Population": "SELECT city_id, name, state, population FROM cities WHERE country_code='IN' ORDER BY population DESC LIMIT 5",
-            "Attractions by Category & Avg Price": "SELECT poi_category, count(*) as count, round(avg(entry_cost), 2) as avg_price FROM activities_poi GROUP BY poi_category ORDER BY count DESC",
-            "Non-Cancelled Trips by Destination City": "SELECT c.name as city, count(*) as trip_count FROM trips t JOIN cities c ON c.city_id=t.destination_city_id WHERE c.country_code='IN' AND t.status<>'cancelled' GROUP BY c.name ORDER BY trip_count DESC LIMIT 10",
-            "User Telemetry Interactions by Type": "SELECT interaction_type, count(*) as count FROM user_interactions GROUP BY interaction_type ORDER BY count DESC",
-            "Planned Stops Summary from Documented View": "SELECT city_name, poi_category, count(*) as stops FROM view_study_selected_stops GROUP BY city_name, poi_category ORDER BY stops DESC LIMIT 15",
-            "Test Write Rejection (Blocked INSERT)": "INSERT INTO cities (city_id, name) VALUES ('fake', 'Malicious City')"
-        }
-
-        p_sel = st.selectbox("Select Query Preset", list(presets.keys()), key="lab_sql_preset")
-        if st.button("Load Preset into Editor", key="btn_load_sql_preset"):
-            st.session_state["lab_sql_text"] = presets[p_sel]
-
-        default_text = st.session_state.get("lab_sql_text", presets[p_sel])
-        sql_input = st.text_area("SQL Query Editor", value=default_text, height=120, key="lab_sql_editor")
-
-        if st.button("Execute Query", type="primary", key="lab_sql_run"):
-            s_res = sandbox.execute_query(sql_input)
-            if s_res.is_success:
-                st.success(f"Query returned {s_res.row_count} rows{' (truncated to 500 maximum rows)' if s_res.is_truncated else ''}.")
-                res_df = pd.DataFrame(s_res.rows, columns=s_res.columns)
-                st.dataframe(res_df, hide_index=True, use_container_width=True)
-
-                sq_c1, sq_c2 = st.columns(2)
-                with sq_c1:
-                    st.download_button("Download Result (CSV)", export_dataframe_to_csv(res_df), "query_result.csv", "text/csv", key="btn_sql_csv")
-                with sq_c2:
-                    st.download_button("Download Result (Parquet)", export_dataframe_to_parquet(res_df), "query_result.parquet", "application/octet-stream", key="btn_sql_pq")
-            else:
-                st.error(f"Execution Rejected: {s_res.error_message}")
-
-    # --------------------------------------------------------------------------
-    # TAB 4: Statistics & Graphs
-    # --------------------------------------------------------------------------
-    with lab_t4:
-        st.subheader("4. Statistical Visualizations & Syllabus Demonstrator")
-        st.caption("Visual representations of empirical distributions, methodology confidence intervals, and footfall cumulative densities.")
-
-        st.markdown("**Interactive Statistical Visualizations & Syllabus Explorations:**")
-        sg_choice = st.pills(
-            "Select Visualization Focus",
-            [
-                "Unit 1: Methodology Confidence Intervals",
-                "Unit 4: Cultural Category Breakdown (Donut Chart)",
-                "Unit 4: WanderMatch Telemetry Actions (Donut Chart)",
-                "Unit 4: Distribution Histogram & Box Plots",
-                "Unit 4: Event Footfall ECDF",
-                "Unit 4: Bivariate Pricing vs Saves Scatter"
-            ],
-            default="Unit 1: Methodology Confidence Intervals",
-            key="pills_sg_choice"
-        )
-        if not sg_choice:
-            sg_choice = "Unit 1: Methodology Confidence Intervals"
-
-        devlab_cat_palette = [
-            "#982b32", "#365376", "#b79d5b", "#7d6f58",
-            "#4f637b", "#8b7e66", "#2e5d4b", "#6c4675",
-            "#a85c42", "#4682b4", "#733339", "#5c5852",
-        ]
-
-        if "Unit 1" in sg_choice:
-            st.markdown("**Three-Way Inference on Owner Cohort (Exploratory vs Classical vs Bayesian):**")
-            cohort_opt = st.pills(
-                "Owner Cohort Selection",
-                ["Shared Contract (293 / 341, 85.9%)", "Legacy Cohort (301 / 341, 88.3%)"],
-                default="Shared Contract (293 / 341, 85.9%)",
-                key="pills_cohort_opt"
-            ) or "Shared Contract (293 / 341, 85.9%)"
-            use_strict = "293" in cohort_opt
-            comp = compute_methodology_comparison(strict_active_only=use_strict)
-
-            u1, u2, u3 = st.columns(3)
-            u1.metric("1. Empirical Proportion", f"{comp.empirical_proportion:.2%}", f"{comp.success_count} / {comp.sample_size}")
-            u2.metric("2. Wilson 95% Score CI", f"[{comp.wilson_lower:.1%}, {comp.wilson_upper:.1%}]", "Classical normal approx")
-            u3.metric("3. Bayesian Credible Interval", f"[{comp.bayes_lower:.1%}, {comp.bayes_upper:.1%}]", comp.bayes_prior)
-
-            fig_u1 = go.Figure()
-            fig_u1.add_trace(go.Scatter(
-                x=[comp.wilson_lower * 100, comp.empirical_proportion * 100, comp.wilson_upper * 100],
-                y=["Wilson 95% CI", "Wilson 95% CI", "Wilson 95% CI"],
-                mode="lines+markers+text",
-                text=[f"{comp.wilson_lower * 100:.1f}%", f"{comp.empirical_proportion * 100:.2f}%", f"{comp.wilson_upper * 100:.1f}%"],
-                textposition="top center",
-                textfont=dict(size=11, color="#365376"),
-                name="Classical Wilson Score",
-                line=dict(color="#365376", width=4),
-                marker=dict(size=10, color="#365376"),
-            ))
-            fig_u1.add_trace(go.Scatter(
-                x=[comp.bayes_lower * 100, comp.empirical_proportion * 100, comp.bayes_upper * 100],
-                y=["Bayesian Posterior", "Bayesian Posterior", "Bayesian Posterior"],
-                mode="lines+markers+text",
-                text=[f"{comp.bayes_lower * 100:.1f}%", f"{comp.empirical_proportion * 100:.2f}%", f"{comp.bayes_upper * 100:.1f}%"],
-                textposition="top center",
-                textfont=dict(size=11, color="#982b32"),
-                name="Bayesian Beta(1,1)",
-                line=dict(color="#982b32", width=4),
-                marker=dict(size=10, color="#982b32"),
-            ))
-            fig_u1.update_layout(
-                title="Three-Way Methodology 95% Interval Comparison",
-                height=310,
-                paper_bgcolor="#f7f3e9",
-                plot_bgcolor="#ffffff",
-                margin=dict(l=20, r=20, t=55, b=65),
-                xaxis=dict(title="Cultural Trip Proportion (%)", range=[79, 93]),
-                yaxis=dict(title="", range=[-0.4, 1.7], automargin=True),
-                legend=dict(orientation="h", yanchor="top", y=-0.26, xanchor="center", x=0.5),
-            )
-            apply_editorial_chart_theme(fig_u1)
-            st.plotly_chart(fig_u1, use_container_width=True)
-
-        elif "Cultural Category" in sg_choice:
-            st.markdown("**Cultural Category Distribution across 211 Verified Cultural POIs:**")
-            fig_cat_donut = go.Figure(data=[go.Pie(
-                labels=["Heritage Sites (72)", "Museums & Galleries (53)", "Religious Sites (48)", "Food Experiences (38)"],
-                values=[72, 53, 48, 38],
-                hole=0.5,
-                marker=dict(colors=["#982b32", "#365376", "#b79d5b", "#7d6f58"], line=dict(color="#f7f3e9", width=1.5)),
-                textinfo="percent+value",
-                textposition="inside",
-                insidetextorientation="horizontal",
-                hoverinfo="label+value+percent"
-            )])
-            fig_cat_donut.update_layout(
-                title="Cultural Category Breakdown (211 Attractions)",
-                height=370,
-                paper_bgcolor="#f7f3e9",
-                margin=dict(l=20, r=20, t=50, b=55),
-                legend=dict(orientation="h", yanchor="top", y=-0.06, xanchor="center", x=0.5),
-            )
-            apply_editorial_chart_theme(fig_cat_donut)
-            st.plotly_chart(fig_cat_donut, use_container_width=True)
-            st.caption("Provenance: 211 attractions across 45 Indian study cities strictly classified into Heritage, Museums, Religious, and Food experiences.")
-
-        elif "Telemetry Actions" in sg_choice:
-            st.markdown("**WanderMatch Interaction Telemetry Distribution (12,339 Total Events):**")
-            act_df = _get_devlab_actions_df().copy()
-            act_df["action_label"] = act_df.apply(
-                lambda r: f"{str(r['interaction_type']).title()} ({int(r['count']):,})", axis=1
-            )
-
-            fig_act_pie = px.pie(
-                act_df,
-                names="action_label",
-                values="count",
-                hole=0.45,
-                title="User Interaction Telemetry Actions (WanderMatch)",
-                color_discrete_sequence=devlab_cat_palette,
-            )
-            fig_act_pie.update_traces(
-                textposition="inside",
-                textinfo="percent",
-                insidetextorientation="horizontal",
-                marker=dict(line=dict(color="#f7f3e9", width=1)),
-                hovertemplate="<b>%{label}</b><br>Share: %{percent}<extra></extra>",
-            )
-            fig_act_pie.update_layout(
-                height=380,
-                paper_bgcolor="#f7f3e9",
-                margin=dict(l=20, r=20, t=55, b=35),
-                uniformtext_minsize=10,
-                uniformtext_mode="hide",
-            )
-            apply_editorial_chart_theme(fig_act_pie)
-            st.plotly_chart(fig_act_pie, use_container_width=True)
-            st.caption("Telemetry Breakdown: User interaction events across views, clicks, searches, likes, saves, dismissals, bookings, and shares.")
-
-        elif "Histogram" in sg_choice:
-            st.markdown("**Entry Cost Distribution across Attractions (45 Indian Study Cities):**")
-            poi_df = _get_devlab_poi_costs_df().copy()
-            cultural_set = {"heritage", "museum", "religious", "food"}
-            poi_df["cohort_group"] = poi_df["poi_category"].apply(
-                lambda c: "Cultural (Heritage / Museum / Religious / Food)" if c in cultural_set else "Other Attractions"
-            )
-
-            hm1, hm2, hm3, hm4 = st.columns(4)
-            hm1.metric("Study Attractions", f"{len(poi_df):,} POIs", "45 Indian Study Cities")
-            hm2.metric("Median Entry Fee", f"INR {poi_df['entry_cost'].median():.0f}", "50th percentile")
-            hm3.metric("Free Admission Share", f"{(poi_df['entry_cost'] == 0).mean():.1%}", f"{(poi_df['entry_cost'] == 0).sum()} Free POIs")
-            hm4.metric("Interquartile Range (IQR)", f"INR {poi_df['entry_cost'].quantile(0.75) - poi_df['entry_cost'].quantile(0.25):.0f}", "Q3 (INR 750) - Q1 (INR 0)")
-
-            fee_counts = (
-                poi_df.groupby(["entry_cost", "cohort_group"])
-                .size()
-                .reset_index(name="count")
-                .sort_values("entry_cost")
-            )
-            fee_counts["fee_label"] = fee_counts["entry_cost"].apply(lambda x: "Free (INR 0)" if x == 0 else f"INR {int(x):,}")
-            fee_order = [
-                "Free (INR 0)" if v == 0 else f"INR {int(v):,}"
-                for v in sorted(poi_df["entry_cost"].unique())
-            ]
-
-            fig_dist = px.bar(
-                fee_counts,
-                x="fee_label",
-                y="count",
-                color="cohort_group",
-                barmode="stack",
-                text="count",
-                category_orders={"fee_label": fee_order},
-                color_discrete_map={
-                    "Cultural (Heritage / Museum / Religious / Food)": "#982b32",
-                    "Other Attractions": "#365376",
-                },
-                title="Attraction Entry Fee Distribution by Cohort (45 Indian Cities, 675 POIs)",
-                labels={"fee_label": "Entry Fee Tier (INR)", "count": "Attraction Count", "cohort_group": "Cohort"},
-            )
-            fig_dist.update_traces(textposition="inside", insidetextanchor="middle")
-            fig_dist.update_layout(
-                height=390,
-                paper_bgcolor="#f7f3e9",
-                plot_bgcolor="#ffffff",
-                margin=dict(l=20, r=20, t=55, b=75),
-                xaxis=dict(title="Entry Fee (INR)", automargin=True),
-                yaxis=dict(title="Attraction Count", automargin=True),
-                legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="center", x=0.5, title_text=""),
-            )
-            apply_editorial_chart_theme(fig_dist)
-            st.plotly_chart(fig_dist, use_container_width=True)
-
-            fig_box = px.box(
-                poi_df,
-                x="poi_category",
-                y="entry_cost",
-                color="poi_category",
-                color_discrete_sequence=devlab_cat_palette,
-                title="Entry Fee Box Plots by Category (Natural Indian Cohort Dispersion)"
-            )
-            fig_box.update_layout(
-                height=360,
-                paper_bgcolor="#f7f3e9",
-                plot_bgcolor="#ffffff",
-                margin=dict(l=20, r=20, t=50, b=65),
-                xaxis=dict(title="Category", tickangle=-25, automargin=True),
-                yaxis_title="Entry Fee (INR)",
-                showlegend=False,
-            )
-            apply_editorial_chart_theme(fig_box)
-            st.plotly_chart(fig_box, use_container_width=True)
-
-            st.caption("Distribution Insight: 30.7% of study venues (207 POIs) are free, with ticketed venues concentrated across 8 discrete fee levels from INR 50 to INR 2,500.")
-
-        elif "ECDF" in sg_choice:
-            st.markdown("**Empirical Cumulative Distribution Function (ECDF) of Event Footfall:**")
-            events_df = _get_devlab_events_df()
-
-            ef1, ef2, ef3, ef4 = st.columns(4)
-            ef1.metric("Audited Festivals", f"{len(events_df):,}", "Complete event records")
-            ef2.metric("Median Footfall (P50)", f"{int(events_df['expected_footfall'].median()):,}", "Typical event crowd")
-            ef3.metric("Interquartile Range (IQR)", f"{int(events_df['expected_footfall'].quantile(0.75) - events_df['expected_footfall'].quantile(0.25)):,}", "Middle 50% spread")
-            ef4.metric("Maximum Footfall", f"{int(events_df['expected_footfall'].max()):,}", "Major city festival")
-
-            fig_ecdf = px.ecdf(
-                events_df,
-                x="expected_footfall",
-                hover_name="name",
-                hover_data=["city_name", "recurrence", "season"],
-                title=f"Event Footfall Cumulative Density ({len(events_df)} Non-Null Study Festivals across 45 Indian Cities)",
-                color_discrete_sequence=["#982b32"],
-            )
-            med_val = float(events_df['expected_footfall'].median())
-            p90_val = float(events_df['expected_footfall'].quantile(0.90))
-            fig_ecdf.add_vline(
-                x=med_val, line_dash="dash", line_color="#982b32",
-                annotation_text=f"P50 Median: {int(med_val):,}",
-                annotation_position="top left",
-                annotation_font=dict(color="#982b32", size=12),
-                annotation_bgcolor="#fffdfa",
-            )
-            fig_ecdf.add_vline(
-                x=p90_val, line_dash="dot", line_color="#365376",
-                annotation_text=f"P90 Decile: {int(p90_val):,}",
-                annotation_position="bottom right",
-                annotation_font=dict(color="#365376", size=12),
-                annotation_bgcolor="#fffdfa",
-            )
-            fig_ecdf.update_layout(
-                height=370,
-                paper_bgcolor="#f7f3e9",
-                plot_bgcolor="#ffffff",
-                margin=dict(l=20, r=20, t=55, b=45),
-                xaxis_title="Expected Footfall Attendees",
-                yaxis_title="Cumulative Probability F_n(x)",
-            )
-            apply_editorial_chart_theme(fig_ecdf)
-            st.plotly_chart(fig_ecdf, use_container_width=True)
-            st.caption("Syllabus Takeaway: Festival expected footfalls span 3,133 to 218,180 attendees with a sample median of 111,693. The step-wise empirical CDF shows smooth dispersion across attendance tiers.")
-
-        elif "Bivariate" in sg_choice:
-            st.markdown("**Bivariate Scatter: Attraction Entry Fee vs WanderMatch Telemetry Saves:**")
-            biv_df = _get_devlab_bivariate_df().copy()
-
-            spearman_corr = biv_df["entry_cost"].corr(biv_df["saves_count"], method="spearman")
-            pearson_corr = biv_df["entry_cost"].corr(biv_df["saves_count"], method="pearson")
-
-            bm1, bm2, bm3, bm4 = st.columns(4)
-            bm1.metric("Venues With Saves", f"{len(biv_df):,}", "Audited 363 saved POIs")
-            bm2.metric("Total Saves Count", f"{biv_df['saves_count'].sum():,}", "User bookmark events")
-            bm3.metric("Spearman Rank Corr (r_s)", f"{spearman_corr:.2f}", "Ordinal price elasticity")
-            bm4.metric("High-Save Venues (>2 saves)", f"{(biv_df['saves_count'] > 2).sum()}", "High engagement sites")
-
-            st.markdown("**Choose Representation Style:**")
-            biv_format = st.pills(
-                "Bivariate Visualization Format",
-                [
-                    "Economic Price Brackets (Bar Chart)",
-                    "Raw Point Scatter",
-                ],
-                default="Economic Price Brackets (Bar Chart)",
-                key="dev_lab_biv_format_pills",
-                label_visibility="collapsed"
-            ) or "Economic Price Brackets (Bar Chart)"
-
-            if biv_format == "Economic Price Brackets (Bar Chart)":
-                def get_price_bracket(fee):
-                    if fee == 0:
-                        return "1. Free (INR 0)"
-                    elif fee <= 100:
-                        return "2. Budget (INR 1-100)"
-                    elif fee <= 300:
-                        return "3. Moderate (INR 101-300)"
-                    elif fee <= 750:
-                        return "4. Mid-Range (INR 301-750)"
-                    else:
-                        return "5. Premium (INR 751-2500)"
-
-                biv_df["price_tier"] = biv_df["entry_cost"].apply(get_price_bracket)
-                tier_summary = biv_df.groupby("price_tier", observed=False).agg(
-                    total_venues=("poi_id", "count"),
-                    avg_saves=("saves_count", "mean"),
-                    total_saves=("saves_count", "sum")
-                ).reset_index()
-
-                fig_biv_bar = px.bar(
-                    tier_summary,
-                    x="price_tier",
-                    y="avg_saves",
-                    text="avg_saves",
-                    color="avg_saves",
-                    color_continuous_scale=["#f0eae1", "#982b32"],
-                    hover_data={"total_venues": True, "total_saves": True, "avg_saves": ":.2f"},
-                    labels={
-                        "price_tier": "Attraction Price Bracket",
-                        "avg_saves": "Average Saves / Venue",
-                        "total_venues": "Venues in Tier",
-                        "total_saves": "Total Saves"
-                    },
-                    title="Average User Saves Across Price Brackets (363 Saved Indian Venues)"
-                )
-                fig_biv_bar.update_traces(
-                    texttemplate="%{text:.2f} saves",
-                    textposition="outside",
-                    cliponaxis=False,
-                    marker=dict(line=dict(width=1, color="#292925"))
-                )
-                fig_biv_bar.update_layout(
-                    height=380,
-                    paper_bgcolor="#f7f3e9",
-                    plot_bgcolor="#ffffff",
-                    margin=dict(l=20, r=20, t=55, b=50),
-                    yaxis=dict(range=[0, 2.3], title="Average Saves per Venue"),
-                    xaxis=dict(title="Economic Price Tier", automargin=True),
-                    coloraxis_showscale=False
-                )
-                apply_editorial_chart_theme(fig_biv_bar)
-                st.plotly_chart(fig_biv_bar, use_container_width=True)
-                st.caption(
-                    "Intuitive Bar Chart Alternative: Groups 363 saved venues into 5 economic price brackets rather than unreadable individual points. "
-                    "Notice average saves remain constant between 1.34 and 1.52 saves/venue across all tiers, "
-                    "confirming price does not depress user intent."
-                )
-            else:
-                fig_biv = px.scatter(
-                    biv_df,
-                    x="entry_cost",
-                    y="saves_count",
-                    color="poi_category",
-                    hover_name="name",
-                    hover_data=["city_name"],
-                    color_discrete_sequence=devlab_cat_palette,
-                    labels={"entry_cost": "Entry Fee (INR)", "saves_count": "Telemetry Saves Count", "poi_category": "Category"},
-                    title="Attraction Entry Fee vs User Saves (All 363 Saved Indian Study POIs, Max INR 2,500)"
-                )
-                fig_biv.update_traces(marker=dict(size=9, opacity=0.8, line=dict(width=1, color="#292925")))
-                fig_biv.update_layout(
-                    height=400,
-                    paper_bgcolor="#f7f3e9",
-                    plot_bgcolor="#ffffff",
-                    margin=dict(l=20, r=20, t=55, b=80),
-                    legend=dict(orientation="h", yanchor="top", y=-0.20, xanchor="center", x=0.5, title_text=""),
-                )
-                apply_editorial_chart_theme(fig_biv)
-                st.plotly_chart(fig_biv, use_container_width=True)
-                st.caption("Point Scatter Representation: Each point represents an individual saved study attraction plotted against its entry fee.")
-
-    # --------------------------------------------------------------------------
-    # TAB 5: Formulas & Syntax Reference
-    # --------------------------------------------------------------------------
-    with lab_t5:
-        st.subheader("5. Formulas & Syntax Reference (Syllabus Units 1–5)")
-        st.caption("Searchable technical guide connecting syllabus mathematical formulas to concrete code implementations and study data.")
-
-        ref_units = get_syllabus_reference_units()
-        unit_filter = st.pills("Filter by Syllabus Unit", ["All Units", "Unit 1", "Unit 2", "Unit 3", "Unit 4", "Unit 5"], default="All Units", key="lab_unit_filter_pills") or "All Units"
-
-        for item in ref_units:
-            if unit_filter != "All Units" and item["unit"] != unit_filter:
-                continue
-
-            with st.expander(f"{item['unit']} · {item['title']}: {item['topic']}", expanded=(unit_filter != "All Units")):
-                st.markdown(f"**Purpose:** {item['purpose']}")
-                st.code(item['formula_syntax'], language="text")
-                st.markdown(f"**Data Prerequisites & Missingness:** {item['prerequisites']}")
-                st.markdown(f"**Concrete Study Example:** {item['study_example']}")
-                st.markdown(f"**Interpretation:** {item['interpretation']}")
-                st.caption(f"Example SQL Query: `{item['preset_query']}`")
-                if st.button(f"Run this example ({item['unit']})", key=f"btn_run_{item['unit']}"):
-                    try:
-                        sandbox = ReadOnlySQLSandbox()
-                        exec_res = sandbox.execute_query(item["preset_query"])
-                        if exec_res.is_success:
-                            time_ms = getattr(exec_res, "execution_time_ms", 0.0)
-                            st.success(f"Executed in {time_ms:.1f}ms ({exec_res.row_count} rows returned):")
-                            if exec_res.rows:
-                                res_df = pd.DataFrame(exec_res.rows, columns=exec_res.columns)
-                                st.dataframe(res_df, hide_index=True, use_container_width=True)
-                        else:
-                            st.error(f"Execution Error: {exec_res.error_message}")
-                    except Exception as ex:
-                        st.error(f"Execution Exception: {ex}")
-
-# ==============================================================================
 # SCREEN: PREDICTION MODEL (Stage P6)
 # ==============================================================================
 elif view_mode == "Prediction Model":
@@ -3618,90 +2171,81 @@ elif view_mode == "Prediction Model":
 elif view_mode == "Settings":
     render_section_banner(
         section_key="settings",
-        title_html="Settings & Preferences",
-        subtitle="Configure session-local evaluation preferences, display limits, and accessibility parameters.",
-        kicker="08 / EVALUATOR PREFERENCES & CONTROLS",
+        title_html="Settings &amp; <em>Local Preferences</em>",
+        subtitle="Session-local display preferences (default Karnataka city, sidebar icon-rail default, table density, and reduced motion).",
+        kicker="07 / SESSION-LOCAL PREFERENCES",
     )
 
-    s_col1, s_col2 = st.columns([1.5, 1.2])
+    if "_settings_flash" in st.session_state:
+        kind, msg = st.session_state.pop("_settings_flash")
+        if kind == "success":
+            st.success(msg)
+        else:
+            st.info(msg)
+
+    s_col1, s_col2 = st.columns([1.4, 1.1])
     with s_col1:
-        cities = get_study_cities()
-        c_names = [c["name"] for c in cities]
-        cur_def = st.session_state.get("default_city", "Jaipur")
-        def_idx = c_names.index(cur_def) if cur_def in c_names else 0
+        ka_cities = ["Hampi", "Mysuru", "Bengaluru", "Gokarna"]
+        cur_def = st.session_state.get("default_city", "Hampi")
+        if cur_def not in ka_cities:
+            cur_def = "Hampi"
+        new_def = st.selectbox("Default Karnataka City", ka_cities, index=ka_cities.index(cur_def))
 
-        st.markdown("""
-        <div style="background: #ffffff; border: 1px solid #b6afa3; border-left: 4px solid #365376; padding: 14px 18px; margin-bottom: 14px;">
-            <strong style="color: #292925; font-size: 0.92rem;">Default Demonstration City:</strong><br>
-            <span style="font-size: 0.84rem; color: #5c5852; line-height: 1.55;">
-                Selects which of the 45 Indian study cities initially loads across <strong>Discover</strong>, <strong>Planner</strong>, <strong>Compare</strong>, and <strong>Prediction Model</strong>.
-            </span>
-        </div>
-        """, unsafe_allow_html=True)
-        new_def = st.selectbox("Default Study City", c_names, index=def_idx, help="Sets the default active city for Discover, Planner, and Prediction Model views.")
+        cur_rail = "Compact Icon Rail" if st.session_state.get("sidebar_rail_mode", False) else "Expanded Labels"
+        new_rail = st.radio("Default Sidebar Mode", ["Expanded Labels", "Compact Icon Rail"], index=0 if cur_rail == "Expanded Labels" else 1, horizontal=True)
 
-        cur_view = st.session_state.get("preferred_view", "Detailed Timetable & Leg Breakdown")
-        view_opts = ["Detailed Timetable & Leg Breakdown", "Side-by-Side Comparison Matrix", "Compact Metrics Only"]
-        new_view = st.selectbox("Preferred Planner Result View", view_opts, index=view_opts.index(cur_view) if cur_view in view_opts else 0)
+        cur_size = int(st.session_state.get("table_page_size", 25))
+        size_opts = [15, 25, 50, 100]
+        new_size = st.select_slider("Table Preview Density (Rows)", options=size_opts, value=cur_size if cur_size in size_opts else 25)
 
-        cur_size = st.session_state.get("table_page_size", 15)
-        new_size = st.select_slider("Table Data Preview Size (Rows)", options=[5, 10, 15, 20, 25, 50], value=cur_size if cur_size in [5, 10, 15, 20, 25, 50] else 15)
+        cur_chart = st.session_state.get("chart_default_mode", "Interactive Plotly (Editorial Theme)")
+        chart_opts = ["Interactive Plotly (Editorial Theme)", "High-Contrast Compact"]
+        new_chart = st.selectbox("Chart Default Style", chart_opts, index=chart_opts.index(cur_chart) if cur_chart in chart_opts else 0)
 
         cur_motion = st.session_state.get("motion_preference", "Standard Motion")
-        new_motion = st.radio("Interface Motion Preference", ["Standard Motion", "Reduced Motion (Accessibility)"], index=0 if cur_motion == "Standard Motion" else 1, horizontal=True)
+        new_motion = st.radio("Interface Motion Policy", ["Standard Motion", "Reduced Motion (Accessibility)"], index=0 if cur_motion == "Standard Motion" else 1, horizontal=True)
 
-        st.markdown("<br>", unsafe_allow_html=True)
-        btn_c1, btn_c2 = st.columns(2)
-        with btn_c1:
-            if st.button("Save Preferences", type="primary", key="btn_save_settings"):
+        b1, b2 = st.columns(2)
+        with b1:
+            if st.button("Save Preferences", type="primary", use_container_width=True, key="btn_save_settings"):
                 st.session_state["default_city"] = new_def
                 st.session_state["p_city"] = new_def
-                st.session_state["preferred_view"] = new_view
+                st.session_state["form_p_city"] = new_def
+                st.session_state["discover_city_select"] = new_def
+                st.session_state["sidebar_rail_mode"] = (new_rail == "Compact Icon Rail")
                 st.session_state["table_page_size"] = int(new_size)
+                st.session_state["chart_default_mode"] = new_chart
                 st.session_state["motion_preference"] = new_motion
-                st.success(f"Preferences saved: Default City = '{new_def}', Page Size = {new_size}, View = '{new_view}'.")
-        with btn_c2:
-            if st.button("Reset to System Defaults", key="btn_reset_settings"):
-                st.session_state["default_city"] = "Jaipur"
-                st.session_state["p_city"] = "Jaipur"
-                st.session_state["preferred_view"] = "Detailed Timetable & Leg Breakdown"
-                st.session_state["table_page_size"] = 15
+                st.session_state["_settings_flash"] = (
+                    "success",
+                    f"Saved preferences: City={new_def}, Sidebar={new_rail}, Density={new_size} rows, Chart={new_chart}, Motion={new_motion}.",
+                )
+                st.rerun()
+        with b2:
+            if st.button("Reset to Defaults", use_container_width=True, key="btn_reset_settings"):
+                st.session_state["default_city"] = "Hampi"
+                st.session_state["p_city"] = "Hampi"
+                st.session_state["form_p_city"] = "Hampi"
+                st.session_state["discover_city_select"] = "Hampi"
+                st.session_state["sidebar_rail_mode"] = False
+                st.session_state["table_page_size"] = 25
+                st.session_state["chart_default_mode"] = "Interactive Plotly (Editorial Theme)"
                 st.session_state["motion_preference"] = "Standard Motion"
-                st.info("Preferences reset to system defaults (Jaipur, 15 rows, Standard Motion).")
+                st.session_state["_settings_flash"] = (
+                    "info",
+                    "Preferences reset to defaults (Hampi, Expanded Labels, 25 rows, Interactive Plotly, Standard Motion).",
+                )
+                st.rerun()
 
     with s_col2:
-        st.markdown("""
-        <div style="background: #ffffff; border: 1px solid #b6afa3; border-left: 4px solid #982b32; padding: 18px 22px; margin-top: 10px;">
-            <div style="font-family: Georgia, serif; font-size: 1.05rem; font-weight: bold; color: #292925;">
-                Persistence & Security Contract
-            </div>
-            <div style="font-size: 0.84rem; color: #5c5852; margin-top: 6px; line-height: 1.6;">
-                <strong>Session-Local Scope:</strong> Preferences are stored within your current active browser session state.
-                Settings modify display defaults and table pagination across Discover and DEV Lab.<br><br>
-                <strong>Security Invariant:</strong> Settings <em>never</em> alter canonical study database records, row counts,
-                data integrity checksums, SQLite authorizer sandbox limits, or analytical metric contracts.
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-
-        act_city = st.session_state.get("default_city", "Jaipur")
-        act_size = st.session_state.get("table_page_size", 15)
-        act_view = st.session_state.get("preferred_view", "Detailed Timetable & Leg Breakdown")
-        act_mot = st.session_state.get("motion_preference", "Standard Motion")
-
-        st.markdown(f"""
-        <div style="background: #ffffff; border: 1px solid #b6afa3; padding: 18px 22px; margin-top: 16px;">
-            <div style="font-family: Georgia, serif; font-size: 1.05rem; font-weight: bold; color: #292925;">
-                Current Active Session State
-            </div>
-            <ul style="font-size: 0.84rem; color: #5c5852; margin: 8px 0 0 16px; padding: 0; line-height: 1.6;">
-                <li><strong>Active Default City:</strong> {act_city}</li>
-                <li><strong>Table Preview Limit:</strong> {act_size} rows</li>
-                <li><strong>Result Presentation:</strong> {act_view}</li>
-                <li><strong>Motion Policy:</strong> {act_mot}</li>
-            </ul>
-        </div>
-        """, unsafe_allow_html=True)
+        with st.container(border=True):
+            st.markdown("**Active Session Summary**")
+            st.markdown(f"- **Default Karnataka City:** `{st.session_state.get('default_city', 'Hampi')}`")
+            st.markdown(f"- **Sidebar Mode:** `{'Compact Icon Rail' if st.session_state.get('sidebar_rail_mode', False) else 'Expanded Labels'}`")
+            st.markdown(f"- **Table Page Size:** `{st.session_state.get('table_page_size', 25)} rows`")
+            st.markdown(f"- **Chart Style:** `{st.session_state.get('chart_default_mode', 'Interactive Plotly (Editorial Theme)')}`")
+            st.markdown(f"- **Motion Policy:** `{st.session_state.get('motion_preference', 'Standard Motion')}`")
+            st.caption("Session-local only. No accounts, secrets, or raw files in karnataka_data/ are altered.")
 
 
 # ==============================================================================
@@ -3710,390 +2254,80 @@ elif view_mode == "Settings":
 elif view_mode == "Information":
     render_section_banner(
         section_key="information",
-        title_html="Information, System Architecture & <em>Statistical Models</em>",
-        subtitle="Complete reference guide detailing every section of CultureRoute, all 6 statistical & ML models used, database provenance, and DEV syllabus alignment.",
-        kicker="09 / PROJECT REFERENCE & ACADEMIC METHODOLOGY",
+        title_html="Information &amp; <em>DEV Syllabus Guide</em>",
+        subtitle="Clear guide to every application feature, the 13-file Karnataka dataset, and complete Units 1-5 DEV syllabus coverage.",
+        kicker="08 / SYSTEM ARCHITECTURE & VIVA REFERENCE",
     )
 
-    info_t1, info_t2, info_t3, info_t4, info_t5, info_t6 = st.tabs([
-        "1. Application Section Directory",
-        "2. All Statistical & ML Models",
-        "3. SDG 8.9 & Research Boundaries",
-        "4. 24-Table Study Inventory",
-        "5. DEV Syllabus Alignment",
-        "6. Jaipur Reproduction Guide"
+    info_t1, info_t2, info_t3 = st.tabs([
+        "1. Page-by-Page Guide",
+        "2. Karnataka Dataset (13 Files)",
+        "3. DEV Units 1-5 Syllabus Map",
     ])
 
-    # --------------------------------------------------------------------------
-    # TAB 1: SECTION DIRECTORY (10 APPLICATION SCREENS)
-    # --------------------------------------------------------------------------
     with info_t1:
-        st.subheader("1. Comprehensive Application Section Directory")
-        st.caption("Overview of all 10 application views, their design intent, and their role in the educational demonstration.")
-
-        st.markdown("""
-        <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-bottom: 24px;">
-            <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-top: 4px solid #982b32; padding: 18px 20px; box-shadow: 2px 2px 0 rgba(41,41,37,0.04);">
-                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <div style="font-family: Georgia, serif; font-size: 1.1rem; font-weight: bold; color: #292925;">Overview</div>
-                    <span style="font-size: 0.72rem; font-weight: bold; color: #982b32; border: 1px solid #982b32; padding: 2px 6px;">PORTFOLIO LANDING</span>
-                </div>
-                <div style="font-size: 0.84rem; color: #5c5852; margin-top: 8px; line-height: 1.6;">
-                    The executive project summary. Features top-level research metrics (45 cities, 675 attractions, 48,728 database rows),
-                    the dual-objective trade-off premise, curated city showcase cards, and verified research boundary notices.
-                </div>
-            </div>
-            <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-top: 4px solid #365376; padding: 18px 20px; box-shadow: 2px 2px 0 rgba(41,41,37,0.04);">
-                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <div style="font-family: Georgia, serif; font-size: 1.1rem; font-weight: bold; color: #292925;">Discover</div>
-                    <span style="font-size: 0.72rem; font-weight: bold; color: #365376; border: 1px solid #365376; padding: 2px 6px;">SPATIAL EXPLORER</span>
-                </div>
-                <div style="font-size: 0.84rem; color: #5c5852; margin-top: 8px; line-height: 1.6;">
-                    Spatial and catalog discovery across all 45 Indian study cities. Filter attractions by fee status (Free vs Paid),
-                    cultural category, or step-free accessibility. Shows offline coordinate scatter maps, category composition donuts, and WanderMatch guide telemetry.
-                </div>
-            </div>
-            <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-top: 4px solid #982b32; padding: 18px 20px; box-shadow: 2px 2px 0 rgba(41,41,37,0.04);">
-                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <div style="font-family: Georgia, serif; font-size: 1.1rem; font-weight: bold; color: #292925;">Planner</div>
-                    <span style="font-size: 0.72rem; font-weight: bold; color: #982b32; border: 1px solid #982b32; padding: 2px 6px;">RULES-BASED ROUTER</span>
-                </div>
-                <div style="font-size: 0.84rem; color: #5c5852; margin-top: 8px; line-height: 1.6;">
-                    Generates deterministic day itineraries for any study city under user-defined budgets, time windows, and target stops.
-                    Computes Plan A (Minimum Elapsed Time) and Plan B (Maximum Cultural Stops) with schedule time-allocation charts and direct handoff to Compare.
-                </div>
-            </div>
-            <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-top: 4px solid #365376; padding: 18px 20px; box-shadow: 2px 2px 0 rgba(41,41,37,0.04);">
-                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <div style="font-family: Georgia, serif; font-size: 1.1rem; font-weight: bold; color: #292925;">Compare</div>
-                    <span style="font-size: 0.72rem; font-weight: bold; color: #365376; border: 1px solid #365376; padding: 2px 6px;">TRADE-OFF EVALUATOR</span>
-                </div>
-                <div style="font-size: 0.84rem; color: #5c5852; margin-top: 8px; line-height: 1.6;">
-                    Side-by-side trade-off analysis. Compares time saved versus cultural heritage gained, transit costs, and carbon emissions.
-                    Supports dynamic comparison across any of the 45 cities and preset benchmark fixtures, paired with grouped bar charts and CSV exports.
-                </div>
-            </div>
-            <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-top: 4px solid #982b32; padding: 18px 20px; box-shadow: 2px 2px 0 rgba(41,41,37,0.04);">
-                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <div style="font-family: Georgia, serif; font-size: 1.1rem; font-weight: bold; color: #292925;">Datasets</div>
-                    <span style="font-size: 0.72rem; font-weight: bold; color: #982b32; border: 1px solid #982b32; padding: 2px 6px;">DATASET VIEWER FIRST</span>
-                </div>
-                <div style="font-size: 0.84rem; color: #5c5852; margin-top: 8px; line-height: 1.6;">
-                    Primary data exploration portal. Source pack filter (SmartTrip vs WanderMatch vs Shared), search by table name, deterministic
-                    pagination (1-15 of N rows), and one-click transparent CSV downloads for all 24 canonical tables, plus dynamic variable distributions in Tab 3.
-                </div>
-            </div>
-            <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-top: 4px solid #365376; padding: 18px 20px; box-shadow: 2px 2px 0 rgba(41,41,37,0.04);">
-                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <div style="font-family: Georgia, serif; font-size: 1.1rem; font-weight: bold; color: #292925;">Insights</div>
-                    <span style="font-size: 0.72rem; font-weight: bold; color: #365376; border: 1px solid #365376; padding: 2px 6px;">STATISTICAL ANALYTICS</span>
-                </div>
-                <div style="font-size: 0.84rem; color: #5c5852; margin-top: 8px; line-height: 1.6;">
-                    Conventional statistical analysis without black-box ML: 3-population cultural representation (stacked bars and 4-donut comparative views),
-                    57-week Monday-Sunday continuous time series, historical baseline evaluation (MAE 3.42 / 3.88), and MLE event footfall imputation on 143/36 holdout.
-                </div>
-            </div>
-            <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-top: 4px solid #982b32; padding: 18px 20px; box-shadow: 2px 2px 0 rgba(41,41,37,0.04);">
-                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <div style="font-family: Georgia, serif; font-size: 1.1rem; font-weight: bold; color: #292925;">DEV Lab</div>
-                    <span style="font-size: 0.72rem; font-weight: bold; color: #982b32; border: 1px solid #982b32; padding: 2px 6px;">TEACHING WORKBENCH</span>
-                </div>
-                <div style="font-size: 0.84rem; color: #5c5852; margin-top: 8px; line-height: 1.6;">
-                    Structured 6-step laboratory addressing Units 1–5: Table profiling, guided pandas joins and aggregations, bounded read-only
-                    SQL sandbox with SQLite authorizer security, graphical methods (Wilson CIs, action donuts, histograms, ECDFs), and formula-safe CSV/Parquet export.
-                </div>
-            </div>
-            <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-top: 4px solid #365376; padding: 18px 20px; box-shadow: 2px 2px 0 rgba(41,41,37,0.04);">
-                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <div style="font-family: Georgia, serif; font-size: 1.1rem; font-weight: bold; color: #292925;">Prediction Model</div>
-                    <span style="font-size: 0.72rem; font-weight: bold; color: #365376; border: 1px solid #365376; padding: 2px 6px;">SUPERVISED COUNT GLM</span>
-                </div>
-                <div style="font-size: 0.84rem; color: #5c5852; margin-top: 8px; line-height: 1.6;">
-                    Supervised Poisson count regression model predicting weekly cultural interactions across all 45 cities for target week 2026-08-17.
-                    Presents results first with exact Poisson 95% quantiles, followed by out-of-sample holdout validation and zero-leakage splits.
-                </div>
-            </div>
-            <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-top: 4px solid #982b32; padding: 18px 20px; box-shadow: 2px 2px 0 rgba(41,41,37,0.04);">
-                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <div style="font-family: Georgia, serif; font-size: 1.1rem; font-weight: bold; color: #292925;">Settings</div>
-                    <span style="font-size: 0.72rem; font-weight: bold; color: #982b32; border: 1px solid #982b32; padding: 2px 6px;">USER PREFERENCES</span>
-                </div>
-                <div style="font-size: 0.84rem; color: #5c5852; margin-top: 8px; line-height: 1.6;">
-                    Evaluator demonstration preferences. Sets the default study city pre-selected across Discover, Planner, and Model screens,
-                    table preview limits (5 to 50 rows), itinerary display detail, and accessibility motion policies without altering underlying database records.
-                </div>
-            </div>
-            <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-top: 4px solid #365376; padding: 18px 20px; box-shadow: 2px 2px 0 rgba(41,41,37,0.04);">
-                <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                    <div style="font-family: Georgia, serif; font-size: 1.1rem; font-weight: bold; color: #292925;">Information</div>
-                    <span style="font-size: 0.72rem; font-weight: bold; color: #365376; border: 1px solid #365376; padding: 2px 6px;">REFERENCE & ARCHITECTURE</span>
-                </div>
-                <div style="font-size: 0.84rem; color: #5c5852; margin-top: 8px; line-height: 1.6;">
-                    Comprehensive academic documentation detailing all 6 statistical and ML models with LaTeX math, UN SDG 8.9 alignment,
-                    three distinct analytical populations, the 24-table inventory, DEV syllabus mapping, and Jaipur benchmark reproduction instructions.
-                </div>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-
-    # --------------------------------------------------------------------------
-    # TAB 2: ALL STATISTICAL & ML MODELS
-    # --------------------------------------------------------------------------
-    with info_t2:
-        st.subheader("2. Detailed Mathematical Reference for All Models Used")
         st.markdown(
-            "CultureRoute implements **6 rigorous statistical, machine learning, and combinatorial routing models**. "
-            "Below is the exact formulation, input vector, validation metrics, and academic rationale for each."
+            """
+            <div class="cr-info-grid">
+                <div style="background:#fff; border:1px solid #b6afa3; border-top:4px solid #982b32; padding:16px;">
+                    <strong>Overview (Landing)</strong>
+                    <p style="font-size:0.84rem; color:#5c5852; margin-top:6px;">Explains the cultural-tourism problem statement, the 3 core app features, and live Karnataka scope (4 cities, 60 POIs, 13 files, 1,770 rows).</p>
+                </div>
+                <div style="background:#fff; border:1px solid #b6afa3; border-top:4px solid #365376; padding:16px;">
+                    <strong>1. Discover (Core App Feature)</strong>
+                    <p style="font-size:0.84rem; color:#5c5852; margin-top:6px;">Browse and filter attractions across Bengaluru, Gokarna, Hampi, and Mysuru by cultural category, fee status, and step-free accessibility.</p>
+                </div>
+                <div style="background:#fff; border:1px solid #b6afa3; border-top:4px solid #982b32; padding:16px;">
+                    <strong>2. Planner (Core App Feature)</strong>
+                    <p style="font-size:0.84rem; color:#5c5852; margin-top:6px;">Builds Plan A (Fastest Time) and Plan B (Most Cultural Stops) using recorded cab/walk legs across Karnataka inside separated bordered cards.</p>
+                </div>
+                <div style="background:#fff; border:1px solid #b6afa3; border-top:4px solid #365376; padding:16px;">
+                    <strong>3. Compare (Core App Feature)</strong>
+                    <p style="font-size:0.84rem; color:#5c5852; margin-top:6px;">Side-by-side trade-off summary comparing minutes elapsed, cultural stops gained, INR cost, and CO2 carbon across Karnataka cities.</p>
+                </div>
+                <div style="background:#fff; border:1px solid #b6afa3; border-top:4px solid #982b32; padding:16px;">
+                    <strong>Datasets (Unit 1 Overview)</strong>
+                    <p style="font-size:0.84rem; color:#5c5852; margin-top:6px;">Explains all 13 raw CSV/JSON files in karnataka_data/, classifies every column by Unit 1 data type &amp; measurement scale, and provides CSV/Parquet export.</p>
+                </div>
+                <div style="background:#fff; border:1px solid #b6afa3; border-top:4px solid #365376; padding:16px;">
+                    <strong>DEV Analytics (Units 1-4)</strong>
+                    <p style="font-size:0.84rem; color:#5c5852; margin-top:6px;">Reversible Unit 2 transforms, syllabus-pure Unit 3 stats &amp; TSA baselines (with synthetic-history disclosure), and Unit 4 Wilke visualization gallery.</p>
+                </div>
+                <div class="cr-info-span-2" style="background:#fff; border:1px solid #b6afa3; border-top:4px solid #982b32; padding:16px;">
+                    <strong>DEV Lab (Unit 5 + Safe Runner + Local Ollama AI)</strong>
+                    <p style="font-size:0.84rem; color:#5c5852; margin-top:6px;">Allowlisted JSON Operation DSL &amp; Bounded Read-Only SQL runner, Unit 5 Pandas lessons, and Local Ollama AI assistant (or Deterministic Rule Engine fallback) placed directly below the editor.</p>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
+        st.markdown("<br>", unsafe_allow_html=True)
+        def _jump_to_route(route_key: str) -> None:
+            st.session_state["active_view"] = route_key
+            st.session_state["_last_url_view"] = route_key
+            st.query_params["view"] = route_key
 
-        # Model 1
-        st.markdown("""
-        <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-left: 5px solid #982b32; padding: 18px 22px; margin-bottom: 20px;">
-            <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                <div style="font-family: Georgia, serif; font-size: 1.18rem; font-weight: bold; color: #292925;">
-                    1. Poisson Generalized Linear Model (GLM) for Weekly Cultural Demand
-                </div>
-                <span style="font-size: 0.72rem; font-weight: bold; color: #982b32; border: 1px solid #982b32; padding: 2px 8px;">SUPERVISED MACHINE LEARNING</span>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-        st.markdown("**Mathematical Formulation:**")
-        st.latex(r"\mathbb{P}(Y_{i,t} = y \mid \mathbf{x}_{i,t}) = \frac{\lambda_{i,t}^y e^{-\lambda_{i,t}}}{y!}, \quad y \in \{0, 1, 2, \dots\}")
-        st.latex(r"\ln(\lambda_{i,t}) = \beta_0 + \sum_{c=1}^{44} \beta_c \cdot \mathbb{I}(\text{city}=c) + \beta_{\text{lag1}} y_{i,t-1} + \beta_{\text{lag2}} y_{i,t-2} + \beta_{\text{4w}} \bar{y}_{i,t-4:t-1}")
-        st.latex(r"\lambda_{i,t} = \exp\left(\beta_0 + \mathbf{x}_{i,t}^\top \boldsymbol{\beta}\right)")
+        lnk1, lnk2, lnk3 = st.columns(3)
+        lnk1.button("Open Datasets (Unit 1)", key="info_jump_ds", use_container_width=True, on_click=_jump_to_route, args=("datasets",))
+        lnk2.button("Open DEV Analytics (Units 2-4)", key="info_jump_u24", use_container_width=True, on_click=_jump_to_route, args=("insights",))
+        lnk3.button("Open DEV Lab (Unit 5 + AI)", key="info_jump_u5", use_container_width=True, on_click=_jump_to_route, args=("devlab",))
 
-        st.markdown("""
-        **Why Poisson over Ordinary Least Squares (OLS)?**
-        - **Non-Negative Discrete Support:** Interaction counts are non-negative integers (<em>y</em> &ge; 0). OLS assumes unbounded Gaussian errors and routinely predicts impossible negative counts (<em>y&#770;</em> &lt; 0).
-        - **Mean-Variance Relationship:** In count telemetry, variance scales with mean volume (Var(<em>Y</em>) = E[<em>Y</em>] = &lambda;). Linear regression incorrectly assumes constant homoscedastic variance.
+    with info_t2:
+        from cultureroute.study_data import get_karnataka_inventory
+        ka_inv = get_karnataka_inventory()
+        inv_df = pd.DataFrame(ka_inv)[["file_name", "format", "rows", "columns", "size_kb"]].rename(
+            columns={"file_name": "File Name", "format": "Format", "rows": "Rows", "columns": "Columns", "size_kb": "Size (KB)"}
+        )
+        st.caption("Raw files inside `karnataka_data/` are never modified on disk; all operations run strictly in-memory.")
+        st.dataframe(inv_df, use_container_width=True, hide_index=True)
 
-        **Out-of-Sample Validation & Performance:**
-        - Tested on a strictly disjoint 12-week chronological holdout (Weeks 46..57, 540 rows).
-        - Achieves **0.7938 MAE** (interactions/city-week) vs **0.9537 MAE** for naive previous-week baseline (**-16.8% error reduction**).
-        - On non-zero active weeks, error drops to **0.7786 MAE** vs 1.2101 for lag-1.
-
-        **Exact 95% Confidence Bounds:**
-        """, unsafe_allow_html=True)
-        st.latex(r"\text{CI}_{95\%} = \left[ Q_{\text{Poisson}}(0.025; \lambda), \; Q_{\text{Poisson}}(0.975; \lambda) \right]")
-
-        # Model 2
-        st.markdown("""
-        <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-left: 5px solid #365376; padding: 18px 22px; margin-top: 24px; margin-bottom: 20px;">
-            <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                <div style="font-family: Georgia, serif; font-size: 1.18rem; font-weight: bold; color: #292925;">
-                    2. Naive Momentum (Lag-1) & Trailing 4-Week Moving Average Baselines
-                </div>
-                <span style="font-size: 0.72rem; font-weight: bold; color: #365376; border: 1px solid #365376; padding: 2px 8px;">BENCHMARK FORECASTING</span>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-        st.markdown("**Formulations:**")
-        st.latex(r"\hat{y}_{t}^{\text{Lag-1}} = y_{t-1} \quad \text{(Random walk persistence)}")
-        st.latex(r"\hat{y}_{t}^{\text{Trailing 4W}} = \frac{1}{4} \sum_{k=1}^4 y_{t-k} \quad \text{(Smoothed rolling momentum)}")
-        st.markdown("""
-        **Role in Project:** Required by DEV Syllabus Unit 3 to establish whether parameterized machine learning models provide genuine predictive value over standard operational heuristics.
-        Across the nationwide 57-week historical series, the 12-week backtest yields exact MAEs of **3.42** (Lag-1) and **3.88** (Trailing 4W).
-        """)
-
-        # Model 3
-        st.markdown("""
-        <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-left: 5px solid #982b32; padding: 18px 22px; margin-top: 24px; margin-bottom: 20px;">
-            <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                <div style="font-family: Georgia, serif; font-size: 1.18rem; font-weight: bold; color: #292925;">
-                    3. Lognormal Maximum Likelihood Estimation (MLE) for Event Footfall Imputation
-                </div>
-                <span style="font-size: 0.72rem; font-weight: bold; color: #982b32; border: 1px solid #982b32; padding: 2px 8px;">PARAMETRIC INFERENCE</span>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-        st.markdown("**Mathematical Formulation:** For positive crowd sizes <em>X</em><sub>1</sub>, &hellip;, <em>X<sub>n</sub></em> &gt; 0, we model log-transformed footfall ln(<em>X<sub>i</sub></em>) ~ <em>N</em>(&mu;, &sigma;<sup>2</sup>):", unsafe_allow_html=True)
-        st.latex(r"\hat{\mu}_{\text{MLE}} = \frac{1}{n} \sum_{i=1}^n \ln(x_i) = 8.3312, \quad \hat{\sigma}_{\text{MLE}} = \sqrt{\frac{1}{n} \sum_{i=1}^n (\ln(x_i) - \hat{\mu})^2} = 0.7188")
-        st.latex(r"\mathbb{E}[X] = \exp\left(\hat{\mu} + \frac{\hat{\sigma}^2}{2}\right) = \exp(8.3312 + 0.2583) \approx 4,863.6 \text{ visitors}")
-        st.latex(r"\text{Median}(X) = \exp(\hat{\mu}) = \exp(8.3312) \approx 4,151.4 \text{ visitors}")
-        st.markdown("""
-        **Application in Study:** 225 Indian cultural festivals are cataloged in `events_festivals`, of which 12 records have missing `expected_footfall`.
-        On a deterministic 143-train / 36-test holdout split, parametric lognormal MLE achieves a test MAE of **1,863 visitors**, compared to 2,050 for naive column mean, confirming the lognormal distribution's superior fit for human event crowds.
-        """)
-
-        # Model 4
-        st.markdown("""
-        <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-left: 5px solid #365376; padding: 18px 22px; margin-top: 24px; margin-bottom: 20px;">
-            <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                <div style="font-family: Georgia, serif; font-size: 1.18rem; font-weight: bold; color: #292925;">
-                    4. Beta-Binomial Bayesian Model vs Wilson Score Interval for Itinerary Inclusions
-                </div>
-                <span style="font-size: 0.72rem; font-weight: bold; color: #365376; border: 1px solid #365376; padding: 2px 8px;">BAYESIAN & CLASSICAL INFERENCE</span>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-        st.markdown("**Comparative Framework:** Investigates cultural stop conversion proportion <em>p</em> (<em>n</em> = 411 trips, <em>k</em> = 211 successes, empirical <em>p&#770;</em> = 0.5134):", unsafe_allow_html=True)
-        st.latex(r"w = \frac{\hat{p} + \frac{z^2}{2n} \pm z\sqrt{\frac{\hat{p}(1-\hat{p})}{n} + \frac{z^2}{4n^2}}}{1 + \frac{z^2}{n}} \implies [0.4650, \; 0.5615]")
-        st.latex(r"\text{Prior } p \sim \text{Beta}(1, 1) \implies \text{Posterior } p \mid k \sim \text{Beta}(1 + 211, \; 1 + 200) = \text{Beta}(212, 201)")
-        st.latex(r"\text{Posterior Mean: } \frac{212}{413} = 0.5133, \quad 95\% \text{ Equal-Tailed Credible Interval: } [0.4650, \; 0.5613]")
-        st.markdown("Demonstrates how classical Wilson intervals and uninformative Bayesian credible intervals converge when sample sizes exceed <em>n</em> &gt; 400.", unsafe_allow_html=True)
-
-        # Model 5
-        st.markdown("""
-        <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-left: 5px solid #982b32; padding: 18px 22px; margin-top: 24px; margin-bottom: 20px;">
-            <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                <div style="font-family: Georgia, serif; font-size: 1.18rem; font-weight: bold; color: #292925;">
-                    5. Deterministic Dijkstra & Branch-and-Bound Multi-Objective Routing Engine
-                </div>
-                <span style="font-size: 0.72rem; font-weight: bold; color: #982b32; border: 1px solid #982b32; padding: 2px 8px;">COMBINATORIAL OPTIMIZATION</span>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-        st.markdown("**Mathematical Formulation:** Over directed graph <em>G = (V, E)</em> where vertices <em>V</em> are city attractions and edges <em>E</em> are recorded travel matrix legs:", unsafe_allow_html=True)
-        st.latex(r"\text{Plan A (Min Elapsed Time):} \quad \min_{\pi} \sum_{i=1}^k \text{duration}(v_{\pi(i)}) + \sum_{i=1}^{k-1} \text{travel\_time}(v_{\pi(i)}, v_{\pi(i+1)})")
-        st.latex(r"\text{Plan B (Max Cultural Stops):} \quad \max_{\pi} \sum_{i=1}^k \mathbb{I}(v_{\pi(i)} \in \text{Cultural}), \quad \text{tie-breaker: } \min \text{elapsed\_time}")
-        st.latex(r"\text{Subject to Hard Constraints: } \sum \text{cost} \le \text{Budget}, \; \text{arrival}(v_i) \ge \text{opens}(v_i), \; \text{depart}(v_i) \le \text{closes}(v_i)")
-        st.markdown("""
-        **Deterministic Guarantee:** The engine uses exact branch-and-bound pruning with zero randomized heuristic elements.
-        Produces identical, reproducible routes across runs (e.g. Jaipur Saturday always yields 207 min / INR 585.46 for Plan A and 227 min / INR 638.30 for Plan B).
-        """)
-
-        # Model Comparison Matrix Table
-        st.markdown("---")
-        st.subheader("Model Comparison Matrix")
-        model_matrix_df = pd.DataFrame([
-            {"Model": "Poisson Count GLM", "Paradigm": "Supervised Machine Learning", "Formulation": "Log-linear count regression (scikit-learn)", "Inputs": "44 city one-hots, 3 numerical lags", "Primary Metric": "MAE 0.7938 (-16.8% vs lag-1)", "Unit": "Unit 3"},
-            {"Model": "Naive Momentum (Lag-1)", "Paradigm": "Heuristic Baseline", "Formulation": "y(t) = y(t-1)", "Inputs": "Prior week interaction count", "Primary Metric": "MAE 3.42 nationwide", "Unit": "Unit 3"},
-            {"Model": "Trailing 4W Moving Avg", "Paradigm": "Heuristic Baseline", "Formulation": "y(t) = mean(y[t-4:t-1])", "Inputs": "Prior 4-week window", "Primary Metric": "MAE 3.88 nationwide", "Unit": "Unit 3"},
-            {"Model": "Lognormal MLE", "Paradigm": "Parametric Inference", "Formulation": "Maximum likelihood log-normal fit", "Inputs": "Festival crowd sizes X > 0", "Primary Metric": "Holdout MAE 1,863 visitors", "Unit": "Unit 3 & 4"},
-            {"Model": "Wilson Score Interval", "Paradigm": "Classical Inference", "Formulation": "Asymmetric binomial score CI", "Inputs": "n=411 trips, k=211 successes", "Primary Metric": "95% CI [0.4650, 0.5615]", "Unit": "Unit 1"},
-            {"Model": "Beta-Binomial Bayesian", "Paradigm": "Bayesian Conjugate", "Formulation": "Beta(1,1) prior -> Beta(212, 201)", "Inputs": "n=411 trips, k=211 successes", "Primary Metric": "95% Credible [0.4650, 0.5613]", "Unit": "Unit 1"},
-            {"Model": "Deterministic Day Router", "Paradigm": "Combinatorial Optimization", "Formulation": "Branch-and-bound graph search", "Inputs": "Directed matrix, opening hours, budget", "Primary Metric": "Jaipur baseline 207m / 227m", "Unit": "Unit 2 & 5"}
-        ])
-        st.dataframe(model_matrix_df, hide_index=True, use_container_width=True)
-
-    # --------------------------------------------------------------------------
-    # TAB 3: SDG 8.9 & RESEARCH BOUNDARIES
-    # --------------------------------------------------------------------------
     with info_t3:
-        st.subheader("3. UN Sustainable Development Goal 8, Target 8.9 & Boundaries")
-        st.markdown("""
-        <div style="background: #ffffff; border: 1.5px solid #b6afa3; border-left: 5px solid #b79d5b; padding: 18px 24px; margin-bottom: 20px;">
-            <div style="font-family: Georgia, serif; font-size: 1.15rem; font-weight: bold; color: #292925;">
-                SDG Target 8.9 Official Mandate
-            </div>
-            <p style="font-size: 0.90rem; color: #5c5852; font-style: italic; margin-top: 6px;">
-                "By 2030, devise and implement policies to promote sustainable tourism that creates jobs and promotes local culture and products."
-            </p>
-        </div>
-        """, unsafe_allow_html=True)
-
-        st.markdown("""
-        ### CultureRoute Implementation:
-        CultureRoute investigates how local cultural assets (heritage sites, historical forts, museums, spiritual monuments, and regional culinary traditions)
-        can be preserved and highlighted when travelers plan single-day itineraries under strict time and financial budgets.
-
-        - **Cultural Engagement Maximization:** Evaluates the trade-off between minimum elapsed travel time (Plan A) and maximum cultural stops (Plan B).
-        - **Synthetic Academic Boundary:** As this is an educational mini-project operating exclusively on the two approved synthetic research datasets
-          (`SmartTrip (1).zip` and `WanderMatch.zip`), **no real-world employment creation, commercial revenue generation, or live visitor footfall is claimed**.
-        - **Non-Commercial Academic Scope:** All analysis is conducted strictly for educational demonstration of the DEV syllabus.
-        """)
-
-        st.markdown("---")
-        st.subheader("Three Analytical Populations in CultureRoute")
-        st.markdown("""
-        To avoid denominator conflation, CultureRoute strictly separates cultural share analysis into three distinct populations:
-
-        1. **Catalog Listings Population (675 Attractions across 45 Cities):**
-           - Represents static catalog supply.
-           - Exactly **211 out of 675 attractions** belong to cultural categories (`heritage`, `museum`, `religious`, `food`).
-           - **Baseline Cultural Share:** **31.3%**
-           - *Note on Matrix Coverage:* Each city lists 15 catalog attractions, of which 10 have recorded directed travel matrix legs.
-
-        2. **Telemetry Actions Population (6,850 User Interactions):**
-           - Represents user demand and behavioral interest in WanderMatch.
-           - Includes views, clicks, saves, likes, searches, dismissals, and shares.
-           - Exactly **2,144 out of 6,850 actions** involve cultural attractions.
-           - **Baseline Cultural Share:** **31.3%**
-
-        3. **Planned Stops Population (3,191 Selected Stops):**
-           - Represents actual algorithmic itinerary inclusions in SmartTrip.
-           - Shared active-and-confirmed stop contract: active itineraries (`is_active = 1`), confirmed status (`status = 'confirmed'`), non-cancelled India trips, matching destination city.
-           - Exactly **961 out of 3,191 stops** are cultural.
-           - **Baseline Cultural Share:** **30.1%**
-        """)
-
-    # --------------------------------------------------------------------------
-    # TAB 4: 24-TABLE STUDY INVENTORY
-    # --------------------------------------------------------------------------
-    with info_t4:
-        st.subheader("4. Canonical 24-Table Reconciled Study Database")
-        st.caption("Consolidated atomic SQLite database (data/study_cache.db) built from SmartTrip (PS-01.db) and WanderMatch (PS-11.db).")
-
-        cat = load_study_catalog()
-        inv_m1, inv_m2, inv_m3, inv_m4 = st.columns(4)
-        inv_m1.metric("Total Tables", f"{len(cat.tables)}")
-        inv_m2.metric("Total Rows", f"{cat.metadata.total_rows:,}")
-        inv_m3.metric("Shared Tables", f"{len(cat.metadata.shared_tables)}", "Verified identical")
-        inv_m4.metric("Indian Study Cities", "45", "Verified in scope")
-
-        cat_df = pd.DataFrame([
-            {
-                "Table Name": t.table_name,
-                "Origin Pack": t.origin_pack,
-                "Row Count": f"{t.row_count:,}",
-                "Natural Grain": t.grain,
-                "Primary Key": ", ".join(t.primary_key) if t.primary_key else "None (implicit)",
-                "Safe Columns": f"{len(t.safe_columns)} / {len(t.columns)}"
-            }
-            for t in cat.tables.values()
+        st.caption("Summary map linking to full unit modules rather than duplicating formulas.")
+        syllabus_df = pd.DataFrame([
+            {"Unit": "Unit 1", "PDF Focus": "Data Exploration & Measurement Scales", "Concepts Shown": "Structured vs Semi-structured (JSON), Nominal/Ordinal/Interval/Ratio scales, EDA vs CDA, Classical Wilson vs Bayesian Beta(1,1)", "Where in App": "Datasets & Unit 1 EDA"},
+            {"Unit": "Unit 2", "PDF Focus": "Data Cleaning & Transformation", "Concepts Shown": "Reversible df.copy() lab, deduplication, safe replacement, masked imputation (Mean/Median/Lognormal MLE), cut/qcut binning, cardinality-checked joins", "Where in App": "DEV Analytics -> Unit 2"},
+            {"Unit": "Unit 3", "PDF Focus": "Descriptive Statistics, Grouping & TSA", "Concepts Shown": "Univariate stats/skew/kurtosis/Tukey fences, Pearson/Spearman & Simpson's teaching fixture, groupby/pivot/crosstab, TSA naive & 4w-MA baselines", "Where in App": "DEV Analytics -> Unit 3"},
+            {"Unit": "Unit 4", "PDF Focus": "Wilke Data Visualization", "Concepts Shown": "Question-first chart chooser + override, non-red/green-only palette, Log10 & synchronized Summary/How-Calculated views", "Where in App": "DEV Analytics -> Unit 4"},
+            {"Unit": "Unit 5", "PDF Focus": "Pandas, MultiIndex, Regex & Safe Queries", "Concepts Shown": "Allowlisted JSON Operation DSL (no exec/eval), Bounded Read-Only SQL, MultiIndex/Regex lessons, inline Ollama / Deterministic chat", "Where in App": "DEV Lab (Unit 5)"},
         ])
-        st.dataframe(cat_df, hide_index=True, use_container_width=True)
-
-        st.markdown("""
-        **Provenance & Verification Guarantees:**
-        - **8 Shared Tables:** Verified by primary key, column types, and row-level contents before deduplication.
-        - **10 SmartTrip-Only Tables:** Itineraries, itinerary items, transport modes, travel matrix legs, flight bookings, etc.
-        - **6 WanderMatch-Only Tables:** Guide languages, guide specializations, match preferences, telemetry interactions, user preferences.
-        - **Privacy Masking:** Sensitive columns (`password_hash`, `email`, `phone_number`) are masked from public DEV Lab projections.
-        """)
-
-    # --------------------------------------------------------------------------
-    # TAB 5: DEV SYLLABUS ALIGNMENT
-    # --------------------------------------------------------------------------
-    with info_t5:
-        st.subheader("5. DEV Syllabus Alignment & Academic Coverage")
-        st.markdown("""
-        | Syllabus Unit | Practical Implementation in CultureRoute | Module / Screen |
-        | :--- | :--- | :--- |
-        | **Unit 1: EDA Foundations** | Table profiling, natural grain analysis, scales of measurement, Wilson score 95% CI vs Bayesian Beta(1,1) posterior comparison | `cultureroute/dev_lab.py`, DEV Lab Tab 1 & Tab 4 |
-        | **Unit 2: Data Transformations** | Composite key deduplication, discrete price binning with separate Free tier, cultural flag derivation, 666-row canonical outer join | `cultureroute/dev_lab.py`, DEV Lab Tab 2 |
-        | **Unit 3: Statistics & Forecasting** | Measures of central tendency and dispersion (IQR, standard deviation), 57 continuous Monday–Sunday weeks time series, last-week (MAE 3.42) & 4-week mean (MAE 3.88) out-of-sample forecasting, Poisson GLM | `cultureroute/analytics.py`, Insights & Model Screens |
-        | **Unit 4: Graphical Methods** | Bar charts of categorical shares, coordinate distribution scatter plots, continuous histograms, box plots, Empirical CDF, forecast backtest charts | `cultureroute/analytics.py`, Insights & DEV Lab Tab 4 |
-        | **Unit 5: pandas & Sources** | SQLite authorizer read-only sandbox with execution step limits, single-statement enforcement, formula-safe CSV escaping, PyArrow typed Parquet binary round-tripping | `cultureroute/dev_lab.py`, DEV Lab Tab 3 & Tab 5 |
-        """)
-
-    # --------------------------------------------------------------------------
-    # TAB 6: JAIPUR REPRODUCTION GUIDE
-    # --------------------------------------------------------------------------
-    with info_t6:
-        st.subheader("6. Jaipur Specification Fixture Reproduction Guide")
-        st.markdown("""
-        To independently verify the deterministic itinerary engine, execute the following parameters in the **Planner** or **Compare** view:
-
-        | Input Parameter | Specification Value | Description |
-        | :--- | :--- | :--- |
-        | **City** | `Jaipur` | Rajasthan capital, 15 listed POIs, 10 matrix-covered |
-        | **Visit Date** | `2026-08-29` | Saturday (evaluates weekend schedule) |
-        | **Start Time** | `09:00` | 24-hour typed format (morning start) |
-        | **Time Window** | `6.0 Hours` | Maximum total elapsed duration |
-        | **Budget** | `INR 1,000.00` | Total entry fee + transit cost cap |
-        | **Target Stops** | `3 Stops` | Exact sequence of distinct attractions |
-
-        #### Expected Mathematical Outcomes:
-        - **Plan A · Fastest Feasible Plan (Min Elapsed Time):**
-          - Elapsed Duration: **207 minutes** (3h 27m)
-          - Cultural Stops: **1 / 3 stops**
-          - Total Cost: **INR 585.46** (Entry fees + transit fares)
-          - Carbon Footprint: **1.806 kg CO2**
-
-        - **Plan B · Most Cultural Plan (Max Cultural Stops):**
-          - Elapsed Duration: **227 minutes** (3h 47m)
-          - Cultural Stops: **2 / 3 stops** (dynamic gain: **+1 cultural stop**)
-          - Total Cost: **INR 638.30**
-          - Carbon Footprint: **2.840 kg CO2**
-        """)
+        st.dataframe(syllabus_df, use_container_width=True, hide_index=True)

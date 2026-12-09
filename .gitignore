@@ -27,3 +27,6 @@ data/*
 # Streamlit secrets/state (keep light theme config tracked for cloud deploy)
 .streamlit/*
 !.streamlit/config.toml
+
+# Local scratch scripts & temporary extracts
+tmp/

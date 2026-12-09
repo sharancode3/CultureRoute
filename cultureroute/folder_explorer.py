@@ -1,7 +1,7 @@
 """Folder & File Data Explorer for CultureRoute (Karnataka & custom local datasets).
 
-Allows users to select a workspace data folder (such as karnataka_data/, data_csv/,
-or data/) or upload a file, filter/query rows and columns, run descriptive stats
+Allows users to select a workspace data folder (such as karnataka_data/ or data/)
+or upload a file, filter/query rows and columns, run descriptive stats
 and groupby aggregations, visualize results interactively, and export safe CSV/Parquet.
 """
 
@@ -19,7 +19,7 @@ from cultureroute.ui_components import apply_editorial_chart_theme
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SUPPORTED_EXTENSIONS = {".csv", ".json", ".geojson", ".parquet"}
-PREFERRED_FOLDERS = ["karnataka_data", "data_csv", "data"]
+PREFERRED_FOLDERS = ["karnataka_data", "data"]
 EXCLUDED_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "venv", "tests", "site", "scripts", "docs", "cultureroute", "images", "models", "eda_plots"}
 
 EDITORIAL_PALETTE = [
